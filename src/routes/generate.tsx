@@ -39,6 +39,10 @@ import { Link, useRouter } from '@/core/i18n/navigation';
 import { getSiteUrl } from '@/config';
 import { apiGet, apiPost, apiPostForm } from '@/lib/api-client';
 import { getUuid } from '@/lib/hash';
+import {
+  calculateImageCreditCost,
+  resolveImageBillingResolution,
+} from '@/lib/image-credit-cost';
 import { cn } from '@/lib/utils';
 import { m } from '@/paraglide/messages.js';
 import {
@@ -241,8 +245,6 @@ type EvoLinkImageResult =
 
 type GenerationTaskResponse = {
   id: string;
-  /** True when this task used the signed-in user's one-time welcome image. */
-  welcomeGeneration?: boolean;
   status:
     | 'pending'
     | 'processing'
@@ -286,8 +288,6 @@ type ActiveGenerationSession = {
   startedAt: number;
   progress: number;
   estimatedTime: number | null;
-  /** True when this task consumed the one-time welcome generation. */
-  welcome?: boolean;
 };
 
 const ACTIVE_GENERATION_STORAGE_KEY = 'scidrawer.active-image-generation.v1';
@@ -774,13 +774,8 @@ function GeneratePage() {
   const [registrationPromptOpen, setRegistrationPromptOpen] = useState(false);
   const [shouldAutoGenerate, setShouldAutoGenerate] = useState(false);
   const [paymentPromptOpen, setPaymentPromptOpen] = useState(false);
-  // Set when the one-time welcome generation succeeds, when the server rejects
-  // a submit for insufficient credits, or right on load when the welcome image
-  // is already spent and the balance can't cover a render. Until credits
-  // arrive (a checkout redirect reloads the page and resets this flag), any
-  // submit opens the paywall instantly — no doomed request, and no generation
-  // placeholder flashing in the feed first.
-  const [welcomeGenerationUsed, setWelcomeGenerationUsed] = useState(false);
+  const [isCheckingCredits, setIsCheckingCredits] = useState(false);
+  const checkingCreditsRef = useRef(false);
   const [paymentProviderOpen, setPaymentProviderOpen] = useState(false);
   const [isStartingCheckout, setIsStartingCheckout] = useState(false);
   const [loadingPaymentProvider, setLoadingPaymentProvider] =
@@ -798,21 +793,17 @@ function GeneratePage() {
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const pollingAbortRef = useRef<AbortController | null>(null);
   const queryClient = useQueryClient();
-  // Whether the user can afford any render at all. When they can't (welcome
-  // image spent, balance below the cheapest 1K low render), the latch above
-  // is armed on load so the very first Generate click opens the paywall.
+  // Recheck paid credits before each submission so purchases take effect
+  // without reloading and the selected render's full cost is covered.
   const paywallStatusQuery = useQuery({
-    queryKey: ['ai-image-paywall-status'],
+    queryKey: ['ai-image-paywall-status', session?.user.id],
     queryFn: () =>
-      apiGet<{ welcomeUsed: boolean; balance: number; paywallDue: boolean }>(
+      apiGet<{ balance: number; paywallDue: boolean }>(
         '/api/ai/images/welcome-status'
       ),
     enabled: Boolean(session?.user),
     staleTime: 30_000,
   });
-  useEffect(() => {
-    if (paywallStatusQuery.data?.paywallDue) setWelcomeGenerationUsed(true);
-  }, [paywallStatusQuery.data]);
   const publicConfigQuery = usePublicConfig();
   const publicConfigs = publicConfigQuery.data ?? {};
   const emailEnabled = publicConfigQuery.data?.email_auth_enabled !== 'false';
@@ -897,6 +888,7 @@ function GeneratePage() {
     // drawer over it, especially on narrow screens where it behaves as a
     // modal and looks like an unexpected navigation.
     queryClient.invalidateQueries({ queryKey: ['ai-image-history'] });
+    queryClient.invalidateQueries({ queryKey: ['ai-image-paywall-status'] });
     clearActiveGenerationSession();
     dispatchGen({ type: 'succeed', image: newImage });
     toast.success('Image generated');
@@ -1006,7 +998,10 @@ function GeneratePage() {
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
 
   const canSubmit =
-    prompt.trim().length >= 3 && !isGenerating && !isUploadingReferences;
+    prompt.trim().length >= 3 &&
+    !isGenerating &&
+    !isCheckingCredits &&
+    !isUploadingReferences;
 
   // Chat-style feed: group merged history into per-task turns, oldest first,
   // so the newest result always sits directly above the composer.
@@ -1144,7 +1139,12 @@ function GeneratePage() {
     // submit reads the current composer state.
     const submittedPrompt = (override?.prompt ?? prompt).trim();
     const submittedAspect = override?.aspect ?? aspect;
-    if (submittedPrompt.length < 3 || isGenerating || isUploadingReferences) {
+    if (
+      submittedPrompt.length < 3 ||
+      isGenerating ||
+      isUploadingReferences ||
+      checkingCreditsRef.current
+    ) {
       return;
     }
     if (!session?.user) {
@@ -1154,13 +1154,31 @@ function GeneratePage() {
       return;
     }
 
-    // The welcome generation is spent (or a previous submit was rejected for
-    // insufficient credits) and no credits have arrived since (a checkout
-    // redirect reloads the page and resets this flag) — skip the doomed
-    // request and surface the paywall the instant the button fires.
-    if (welcomeGenerationUsed) {
-      setPaymentPromptOpen(true);
+    checkingCreditsRef.current = true;
+    setIsCheckingCredits(true);
+    try {
+      const billing = await paywallStatusQuery.refetch();
+      if (billing.error) throw billing.error;
+      const requiredCredits = calculateImageCreditCost({
+        resolution: resolveImageBillingResolution({
+          size: submittedAspect,
+          resolution,
+        }),
+        quality,
+        referenceCount: referenceImages.length,
+      });
+      if (!billing.data || billing.data.balance < requiredCredits) {
+        setPaymentPromptOpen(true);
+        return;
+      }
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Unable to check credits'
+      );
       return;
+    } finally {
+      checkingCreditsRef.current = false;
+      setIsCheckingCredits(false);
     }
 
     // Capture the submitted configuration so edits made during generation do
@@ -1187,9 +1205,6 @@ function GeneratePage() {
           image_urls: referenceImages.map((image) => image.url),
         })
       );
-      if (task.welcomeGeneration) {
-        toast.success(m['generator.trial.granted']());
-      }
       const activeSession: ActiveGenerationSession = {
         taskId: task.id,
         prompt: submittedPrompt,
@@ -1201,7 +1216,6 @@ function GeneratePage() {
         startedAt: Date.now(),
         progress: task.progress,
         estimatedTime: task.estimatedTime,
-        welcome: task.welcomeGeneration === true,
       };
       persistActiveGenerationSession(activeSession);
       dispatchGen({
@@ -1227,18 +1241,15 @@ function GeneratePage() {
           isSuccessfulTask(currentTask) &&
           extractEvolinkImageUrls(currentTask.results).length > 0
         ) {
-          if (activeSession.welcome) setWelcomeGenerationUsed(true);
           completeTask(task.id, currentTask, nextSession);
         }
       });
     } catch (error) {
       if (controller.signal.aborted) return;
       if (isInsufficientCreditsError(error)) {
-        // Latch so the next submit is intercepted client-side — the paywall
-        // opens the instant the button fires instead of after another round
-        // trip. Still session state only: a checkout redirect reloads the
-        // page and resets it, so paying users are never blocked.
-        setWelcomeGenerationUsed(true);
+        queryClient.invalidateQueries({
+          queryKey: ['ai-image-paywall-status'],
+        });
         clearActiveGenerationSession();
         // The state is still 'submitting' here, and 'reset' only clears
         // 'succeeded'/'failed' — 'cancel' is the action that returns a
@@ -1309,9 +1320,8 @@ function GeneratePage() {
     void startCheckout(defaultPaymentProvider);
   };
 
-  // A prompt submitted before authentication is the welcome generation. Wait
-  // until the fresh session and restored draft are both ready, then submit it
-  // once without asking the user to click Generate again.
+  // Restore a guest's draft after sign-in. Submission still checks payment
+  // before starting a generation.
   useEffect(() => {
     if (!shouldAutoGenerate || !session?.user || !canSubmit) return;
     setShouldAutoGenerate(false);

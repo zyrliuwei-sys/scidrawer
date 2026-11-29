@@ -1,7 +1,18 @@
-import { and, asc, desc, eq, gt, isNull, or, sql, sum } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  or,
+  sql,
+  sum,
+} from 'drizzle-orm';
 
 import { db } from '@/core/db';
-import { credit } from '@/config/db/schema';
+import { credit, order } from '@/config/db/schema';
 import { getSnowId, getUuid } from '@/lib/hash';
 
 // --- Enums ---
@@ -48,24 +59,56 @@ export function calculateCreditExpirationTime(params: {
   return expiresAt;
 }
 
-function validCreditConditions(userId: string) {
+function validCreditConditions(
+  userId: string,
+  paidOnly = false,
+  connection = db()
+) {
   const now = new Date();
   return and(
     eq(credit.userId, userId),
     eq(credit.transactionType, CreditTransactionType.GRANT),
     eq(credit.status, CreditStatus.ACTIVE),
+    isNull(credit.deletedAt),
     gt(credit.remainingCredits, 0),
-    or(isNull(credit.expiresAt), gt(credit.expiresAt, now))
+    or(isNull(credit.expiresAt), gt(credit.expiresAt, now)),
+    paidOnly
+      ? and(
+          inArray(credit.transactionScene, [
+            CreditTransactionScene.PAYMENT,
+            CreditTransactionScene.SUBSCRIPTION,
+            CreditTransactionScene.RENEWAL,
+          ]),
+          inArray(
+            credit.orderNo,
+            connection
+              .select({ orderNo: order.orderNo })
+              .from(order)
+              .where(
+                and(
+                  eq(order.userId, userId),
+                  eq(order.status, 'paid'),
+                  gt(order.paymentAmount, 0),
+                  isNull(order.deletedAt)
+                )
+              )
+          )
+        )
+      : undefined
   );
 }
 
 // --- Balance ---
 
-export async function getBalance(userId: string): Promise<number> {
-  const [result] = await db()
+export async function getBalance(
+  userId: string,
+  options: { paidOnly?: boolean; tx?: any } = {}
+): Promise<number> {
+  const connection = options.tx ?? db();
+  const [result] = await connection
     .select({ total: sum(credit.remainingCredits) })
     .from(credit)
-    .where(validCreditConditions(userId));
+    .where(validCreditConditions(userId, options.paidOnly, connection));
 
   return parseInt(result?.total || '0');
 }
@@ -111,6 +154,8 @@ export async function consume(params: {
   scene?: string;
   description?: string;
   metadata?: string;
+  /** Restrict image generation to credits backed by a successful payment. */
+  paidOnly?: boolean;
   tx?: any;
 }): Promise<{ success: boolean; consumedCredit?: any }> {
   const {
@@ -120,24 +165,15 @@ export async function consume(params: {
     scene,
     description,
     metadata,
+    paidOnly,
     tx,
   } = params;
-  const now = new Date();
-
   const execute = async (tx: any) => {
     // 1. Check balance
     const [balance] = await tx
       .select({ total: sum(credit.remainingCredits) })
       .from(credit)
-      .where(
-        and(
-          eq(credit.userId, userId),
-          eq(credit.transactionType, CreditTransactionType.GRANT),
-          eq(credit.status, CreditStatus.ACTIVE),
-          gt(credit.remainingCredits, 0),
-          or(isNull(credit.expiresAt), gt(credit.expiresAt, now))
-        )
-      );
+      .where(validCreditConditions(userId, paidOnly, tx));
 
     if (!balance?.total || parseInt(balance.total) < amount) {
       return { success: false };
@@ -154,15 +190,7 @@ export async function consume(params: {
       const batchCredits = await tx
         .select()
         .from(credit)
-        .where(
-          and(
-            eq(credit.userId, userId),
-            eq(credit.transactionType, CreditTransactionType.GRANT),
-            eq(credit.status, CreditStatus.ACTIVE),
-            gt(credit.remainingCredits, 0),
-            or(isNull(credit.expiresAt), gt(credit.expiresAt, now))
-          )
-        )
+        .where(validCreditConditions(userId, paidOnly, tx))
         .orderBy(asc(credit.expiresAt))
         .limit(batchSize)
         .for('update');

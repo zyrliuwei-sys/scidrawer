@@ -1,9 +1,9 @@
-import { and, count, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 
 import { AIMediaType } from '@/core/ai/types';
 import { db } from '@/core/db';
-import { aiTask, user } from '@/config/db/schema';
-import { consume, revoke } from '@/modules/credits/service';
+import { aiTask } from '@/config/db/schema';
+import { consume, getBalance, revoke } from '@/modules/credits/service';
 import { getUuid } from '@/lib/hash';
 
 export enum AITaskStatus {
@@ -28,25 +28,24 @@ export async function createTask(params: {
 }): Promise<any> {
   const { userId, mediaType, provider, model, prompt, costCredits, options } =
     params;
+  const isImage = mediaType === AIMediaType.IMAGE;
+  if (
+    isImage &&
+    (!Number.isSafeInteger(costCredits) || !costCredits || costCredits < 0)
+  ) {
+    throw new Error('Image generation requires a positive credit cost');
+  }
 
   return db().transaction(async (tx: any) => {
-    // The first image task that reaches the provider is a one-time welcome
-    // generation. Failed/cancelled attempts do not consume that benefit, so a
-    // new user is not charged for an upstream outage.
-    let welcomeGeneration = false;
-    if (mediaType === AIMediaType.IMAGE && costCredits && costCredits > 0) {
-      // Serialize the entitlement check per user. PostgreSQL/MySQL honor the
-      // row lock; SQLite serializes writes within a transaction.
-      const userLockQuery = tx
-        .select({ id: user.id })
-        .from(user)
-        .where(eq(user.id, userId))
-        .limit(1);
-      await (userLockQuery.for ? userLockQuery.for('update') : userLockQuery);
-      welcomeGeneration =
-        (await hasUsedWelcomeImageGeneration(tx, userId)) === false;
+    const effectiveCostCredits = costCredits ?? 0;
+    // Check before inserting: D1 does not support interactive transactions,
+    // so a rejected unpaid request must not leave a pending task behind.
+    if (
+      isImage &&
+      (await getBalance(userId, { paidOnly: true, tx })) < effectiveCostCredits
+    ) {
+      throw new Error('Insufficient credits');
     }
-    const effectiveCostCredits = welcomeGeneration ? 0 : (costCredits ?? 0);
 
     // 1. Insert task
     const taskData: any = {
@@ -59,9 +58,7 @@ export async function createTask(params: {
       options: options ? JSON.stringify(options) : null,
       status: AITaskStatus.PENDING,
       costCredits: effectiveCostCredits,
-      taskInfo: welcomeGeneration
-        ? JSON.stringify({ welcomeImageGeneration: true })
-        : null,
+      taskInfo: null,
     };
 
     const [task] = await tx.insert(aiTask).values(taskData).returning();
@@ -74,6 +71,7 @@ export async function createTask(params: {
         scene: 'ai_task',
         description: `AI ${mediaType} generation`,
         metadata: JSON.stringify({ taskId: task.id }),
+        paidOnly: isImage,
         tx,
       });
 
@@ -92,42 +90,8 @@ export async function createTask(params: {
       }
     }
 
-    return { ...task, welcomeGeneration };
+    return task;
   });
-}
-
-/**
- * A pending, processing, or successful image task means the welcome image
- * has already been claimed. Keeping failed/cancelled tasks out of this check
- * makes the free first result resilient to provider failures.
- */
-async function hasUsedWelcomeImageGeneration(tx: any, userId: string) {
-  const [result] = await tx
-    .select({ total: count() })
-    .from(aiTask)
-    .where(
-      and(
-        eq(aiTask.userId, userId),
-        eq(aiTask.mediaType, AIMediaType.IMAGE),
-        inArray(aiTask.status, [
-          AITaskStatus.PENDING,
-          AITaskStatus.PROCESSING,
-          AITaskStatus.SUCCESS,
-        ]),
-        isNull(aiTask.deletedAt)
-      )
-    );
-
-  return Number(result?.total ?? 0) > 0;
-}
-
-/**
- * Whether the user has already claimed the one-time welcome image. Exposed so
- * the generate workspace can tell — before any submit — that the next click
- * is doomed and the paywall should open without a request round trip.
- */
-export async function hasUserUsedWelcomeImageGeneration(userId: string) {
-  return hasUsedWelcomeImageGeneration(db(), userId);
 }
 
 /**

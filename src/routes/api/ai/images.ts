@@ -14,6 +14,7 @@ import {
   updateTask,
 } from '@/modules/ai-tasks/service';
 import { getAllConfigs, type ConfigMap } from '@/modules/config/service';
+import { getBalance } from '@/modules/credits/service';
 import { getStorage } from '@/modules/storage/service';
 import { extractStoredImageUrls } from '@/lib/ai-image-results';
 import {
@@ -90,7 +91,7 @@ async function GET({ request }: { request: Request }) {
     return respData({
       items: tasks
         .slice(0, limit)
-        .flatMap((task) => toHistoryImages(task as PersistedImageTask)),
+        .flatMap((task: PersistedImageTask) => toHistoryImages(task)),
       hasMore,
       nextPage: hasMore ? page + 1 : null,
     });
@@ -123,16 +124,19 @@ async function POST({ request }: { request: Request }) {
     const validation = validateRequest(body, configs);
     if ('error' in validation) return respErr(validation.error);
 
-    const provider = await createEvolinkProvider(configs);
     const costCredits = calculateImageCreditCost({
       resolution: resolveImageBillingResolution({
         size: validation.options.size,
         resolution: validation.options.resolution,
       }),
-      quality: validation.options.quality,
+      quality: validation.options.quality ?? 'medium',
       referenceCount: validation.options.image_urls?.length ?? 0,
       count: validation.count,
     });
+    if ((await getBalance(session.user.id, { paidOnly: true })) < costCredits) {
+      return respErr('Insufficient credits', { status: 402 });
+    }
+    const provider = await createEvolinkProvider(configs);
     const task = await createTask({
       userId: session.user.id,
       mediaType: AIMediaType.IMAGE,
@@ -170,7 +174,7 @@ async function POST({ request }: { request: Request }) {
       return respData({
         id: task.id,
         providerTaskId: result.taskId,
-        welcomeGeneration: task.welcomeGeneration === true,
+        welcomeGeneration: false,
         // Keep EvoLink's status vocabulary (`pending`, `processing`,
         // `completed`, `failed`) so the client can consume the provider's
         // documented task shape directly.
