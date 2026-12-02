@@ -1,3 +1,4 @@
+import { STANDARD_IMAGE_WAIT_MS } from '@/lib/image-generation-queue';
 import type { PreviewImage } from '@/components/image-preview-panel';
 
 // ------------------------------------------------------------------
@@ -60,7 +61,7 @@ export const STEP_DESCRIPTIONS: Record<GenStep, string> = {
 };
 
 /** Hard cap for an external image task before the UI returns a retryable error. */
-export const GENERATION_TIMEOUT_MS = 5 * 60 * 1000;
+export const GENERATION_TIMEOUT_MS = STANDARD_IMAGE_WAIT_MS + 5 * 60 * 1000;
 
 /** Compute the "elapsed" label (mm:ss) from a timestamp. */
 export function formatElapsed(ms: number): string {

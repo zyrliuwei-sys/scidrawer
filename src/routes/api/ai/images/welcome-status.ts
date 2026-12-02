@@ -1,13 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router';
 
 import { getAuth } from '@/core/auth';
-import { getBalance } from '@/modules/credits/service';
+import { getImageGenerationAccess } from '@/modules/ai-tasks/service';
 import { calculateImageCreditCost } from '@/lib/image-credit-cost';
+import { STANDARD_IMAGE_WAIT_MS } from '@/lib/image-generation-queue';
 import { respData, respErr } from '@/lib/resp';
 
 /**
- * Keep the existing URL compatible with cached clients. All image generation
- * now requires paid credits, including a user's very first image.
+ * The welcome image uses the standard lane; purchased credits use priority.
  */
 async function GET({ request }: { request: Request }) {
   try {
@@ -15,19 +15,24 @@ async function GET({ request }: { request: Request }) {
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user) return respErr('Unauthorized');
 
-    const balance = await getBalance(session.user.id, { paidOnly: true });
+    const { balance, welcomeAvailable } = await getImageGenerationAccess(
+      session.user.id
+    );
     return respData({
-      welcomeUsed: true,
-      freeGenerationEnabled: false,
+      welcomeUsed: !welcomeAvailable,
+      welcomeAvailable,
+      freeGenerationEnabled: true,
+      standardWaitSeconds: STANDARD_IMAGE_WAIT_MS / 1000,
       balance,
       paywallDue:
+        !welcomeAvailable &&
         balance <
-        calculateImageCreditCost({
-          resolution: '1K',
-          quality: 'low',
-          referenceCount: 0,
-          count: 1,
-        }),
+          calculateImageCreditCost({
+            resolution: '1K',
+            quality: 'low',
+            referenceCount: 0,
+            count: 1,
+          }),
     });
   } catch (error: any) {
     return respErr(error.message || 'Internal error');

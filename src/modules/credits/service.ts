@@ -4,6 +4,7 @@ import {
   desc,
   eq,
   gt,
+  gte,
   inArray,
   isNull,
   or,
@@ -12,6 +13,7 @@ import {
 } from 'drizzle-orm';
 
 import { db } from '@/core/db';
+import { envConfigs } from '@/config';
 import { credit, order } from '@/config/db/schema';
 import { getSnowId, getUuid } from '@/lib/hash';
 
@@ -168,6 +170,7 @@ export async function consume(params: {
     paidOnly,
     tx,
   } = params;
+  if (!Number.isSafeInteger(amount) || amount <= 0) return { success: false };
   const execute = async (tx: any) => {
     // 1. Check balance
     const [balance] = await tx
@@ -201,10 +204,16 @@ export async function consume(params: {
         if (remainingToConsume <= 0) break;
         const toConsume = Math.min(remainingToConsume, item.remainingCredits);
 
-        await tx
+        const [deducted] = await tx
           .update(credit)
-          .set({ remainingCredits: item.remainingCredits - toConsume })
-          .where(eq(credit.id, item.id));
+          .set({
+            remainingCredits: sql`${credit.remainingCredits} - ${toConsume}`,
+          })
+          .where(
+            and(eq(credit.id, item.id), gte(credit.remainingCredits, toConsume))
+          )
+          .returning({ id: credit.id });
+        if (!deducted) continue;
 
         consumedItems.push({
           creditId: item.id,
@@ -218,6 +227,19 @@ export async function consume(params: {
       }
 
       batchNo++;
+    }
+
+    if (remainingToConsume > 0) {
+      // D1 has no interactive transaction: undo only this attempt's partial
+      // reservation if another task took the remaining balance concurrently.
+      for (const item of consumedItems)
+        await tx
+          .update(credit)
+          .set({
+            remainingCredits: sql`${credit.remainingCredits} + ${item.creditsConsumed}`,
+          })
+          .where(eq(credit.id, item.creditId));
+      return { success: false };
     }
 
     // 3. Create consumption record
@@ -263,7 +285,45 @@ export async function revoke(consumeCreditId: string) {
 
   const items = JSON.parse(consumeRecord.consumedDetail);
 
+  if (envConfigs.database_provider === 'd1') {
+    const connection = db();
+    const stillActive = sql`exists (select 1 from ${credit} where ${credit.id} = ${consumeCreditId} and ${credit.status} = ${CreditStatus.ACTIVE})`;
+    // D1 batches are atomic. Both increments and the final status transition
+    // use the same active marker, so concurrent failures cannot refund twice.
+    await connection.batch([
+      ...items.map((item: any) =>
+        connection
+          .update(credit)
+          .set({
+            remainingCredits: sql`${credit.remainingCredits} + ${item.creditsConsumed}`,
+          })
+          .where(and(eq(credit.id, item.creditId), stillActive))
+      ),
+      connection
+        .update(credit)
+        .set({ status: CreditStatus.DELETED })
+        .where(
+          and(
+            eq(credit.id, consumeCreditId),
+            eq(credit.status, CreditStatus.ACTIVE)
+          )
+        ),
+    ]);
+    return;
+  }
+
   await db().transaction(async (tx: any) => {
+    const [claimed] = await tx
+      .update(credit)
+      .set({ status: CreditStatus.DELETED })
+      .where(
+        and(
+          eq(credit.id, consumeCreditId),
+          eq(credit.status, CreditStatus.ACTIVE)
+        )
+      )
+      .returning();
+    if (!claimed) return;
     // Atomic increment per source grant — no read-modify-write race.
     for (const item of items) {
       await tx
@@ -273,12 +333,6 @@ export async function revoke(consumeCreditId: string) {
         })
         .where(eq(credit.id, item.creditId));
     }
-
-    // Mark consumption record as deleted
-    await tx
-      .update(credit)
-      .set({ status: CreditStatus.DELETED })
-      .where(eq(credit.id, consumeCreditId));
   });
 }
 

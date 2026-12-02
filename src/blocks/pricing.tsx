@@ -61,20 +61,22 @@ export function Pricing({ title }: { title?: string } = {}) {
   const starterFeatures = [
     { icon: ImageIcon, label: m['landing.pricing.f_612_credits']() },
     { icon: Sparkles, label: m['landing.pricing.f_credit_rate']() },
+    { icon: Zap, label: m['landing.pricing.f_priority']() },
     { icon: LayoutGrid, label: m['landing.pricing.f_library']() },
     { icon: Languages, label: m['landing.pricing.f_bilingual']() },
   ];
   const proFeatures = [
     { icon: ImageIcon, label: m['landing.pricing.f_1564_credits']() },
     { icon: Sparkles, label: m['landing.pricing.f_credit_rate']() },
+    { icon: Zap, label: m['landing.pricing.f_priority']() },
     { icon: LayoutGrid, label: m['landing.pricing.f_library']() },
     { icon: PenLine, label: m['landing.pricing.f_sketch']() },
     { icon: Layers, label: m['landing.pricing.f_reference']() },
-    { icon: Zap, label: m['landing.pricing.f_priority']() },
   ];
   const labFeatures = [
     { icon: ImageIcon, label: m['landing.pricing.f_3264_credits']() },
     { icon: Sparkles, label: m['landing.pricing.f_credit_rate']() },
+    { icon: Zap, label: m['landing.pricing.f_priority']() },
     { icon: LayoutGrid, label: m['landing.pricing.f_library']() },
     { icon: PenLine, label: m['landing.pricing.f_sketch']() },
     { icon: Layers, label: m['landing.pricing.f_reference']() },
@@ -86,20 +88,22 @@ export function Pricing({ title }: { title?: string } = {}) {
   const annualStarterFeatures = [
     { icon: ImageIcon, label: m['landing.pricing.f_7712_credits']() },
     { icon: Sparkles, label: m['landing.pricing.f_credit_rate']() },
+    { icon: Zap, label: m['landing.pricing.f_priority']() },
     { icon: LayoutGrid, label: m['landing.pricing.f_library']() },
     { icon: Languages, label: m['landing.pricing.f_bilingual']() },
   ];
   const annualProFeatures = [
     { icon: ImageIcon, label: m['landing.pricing.f_19707_credits']() },
     { icon: Sparkles, label: m['landing.pricing.f_credit_rate']() },
+    { icon: Zap, label: m['landing.pricing.f_priority']() },
     { icon: LayoutGrid, label: m['landing.pricing.f_library']() },
     { icon: PenLine, label: m['landing.pricing.f_sketch']() },
     { icon: Layers, label: m['landing.pricing.f_reference']() },
-    { icon: Zap, label: m['landing.pricing.f_priority']() },
   ];
   const annualLabFeatures = [
     { icon: ImageIcon, label: m['landing.pricing.f_41127_credits']() },
     { icon: Sparkles, label: m['landing.pricing.f_credit_rate']() },
+    { icon: Zap, label: m['landing.pricing.f_priority']() },
     { icon: LayoutGrid, label: m['landing.pricing.f_library']() },
     { icon: PenLine, label: m['landing.pricing.f_sketch']() },
     { icon: Layers, label: m['landing.pricing.f_reference']() },
@@ -111,6 +115,7 @@ export function Pricing({ title }: { title?: string } = {}) {
   const paygStarterFeatures = [
     { icon: ImageIcon, label: m['landing.pricing.f_340_credits']() },
     { icon: Sparkles, label: m['landing.pricing.f_credit_rate']() },
+    { icon: Zap, label: m['landing.pricing.f_priority']() },
     { icon: LayoutGrid, label: m['landing.pricing.f_library']() },
     { icon: Download, label: m['landing.pricing.f_png']() },
     { icon: Sparkles, label: m['landing.pricing.f_text2image']() },
@@ -118,14 +123,15 @@ export function Pricing({ title }: { title?: string } = {}) {
   const paygProFeatures = [
     { icon: ImageIcon, label: m['landing.pricing.f_1292_credits']() },
     { icon: Sparkles, label: m['landing.pricing.f_credit_rate']() },
+    { icon: Zap, label: m['landing.pricing.f_priority']() },
     { icon: LayoutGrid, label: m['landing.pricing.f_library']() },
     { icon: PenLine, label: m['landing.pricing.f_sketch']() },
     { icon: Layers, label: m['landing.pricing.f_reference']() },
-    { icon: Zap, label: m['landing.pricing.f_priority']() },
   ];
   const paygLabFeatures = [
     { icon: ImageIcon, label: m['landing.pricing.f_2652_credits']() },
     { icon: Sparkles, label: m['landing.pricing.f_credit_rate']() },
+    { icon: Zap, label: m['landing.pricing.f_priority']() },
     { icon: LayoutGrid, label: m['landing.pricing.f_library']() },
     { icon: PenLine, label: m['landing.pricing.f_sketch']() },
     { icon: Layers, label: m['landing.pricing.f_reference']() },

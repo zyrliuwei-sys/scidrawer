@@ -47,6 +47,20 @@ const { grant, getBalance } = await import('../src/modules/credits/service');
 const { createTask, updateTask, AITaskStatus } =
   await import('../src/modules/ai-tasks/service');
 
+const {
+  findTask,
+  requestImagePriority,
+  claimQueuedImageTask,
+  getImageGenerationAccess,
+} = await import('../src/modules/ai-tasks/service');
+const { dispatchQueuedImageTask } =
+  await import('../src/server/image-task-runner');
+const {
+  readImageTaskInfo,
+  STANDARD_IMAGE_WAIT_MS,
+  IMAGE_SUBMISSION_TIMEOUT_MS,
+} = await import('../src/lib/image-generation-queue');
+
 const migration = await readFile(
   new URL('../drizzle/d1/0000_stiff_surge.sql', import.meta.url),
   'utf8'
@@ -204,3 +218,216 @@ test('zero, missing, negative, and fractional image prices cannot bypass billing
   assert.equal((await tasks()).length, 0);
   assert.equal(await getBalance('customer', { paidOnly: true }), 100);
 });
+
+const welcomeImage = (n = 1) =>
+  createTask({
+    userId: 'customer',
+    mediaType: 'image',
+    provider: 'evolink',
+    model: 'gpt-image-2',
+    prompt: 'A cell diagram',
+    costCredits: 17 * n,
+    options: { n, size: '1:1', resolution: '1K', quality: 'medium' },
+    allowWelcomeImage: true,
+  });
+function fakeProvider(fail = false) {
+  let calls = 0;
+  return {
+    calls: () => calls,
+    create: async () =>
+      ({
+        generate: async () => {
+          calls++;
+          if (fail) throw new Error('Test provider failure');
+          return {
+            taskId: 'provider-task',
+            taskStatus: 'processing',
+            taskResult: { status: 'processing' },
+          };
+        },
+      }) as any,
+  };
+}
+
+test('welcome image waits 120 seconds in persisted storage before submission', async () => {
+  const task = await welcomeImage();
+  const queue = readImageTaskInfo(task.taskInfo).queue!;
+  assert.equal(queue.readyAt - queue.queuedAt, STANDARD_IMAGE_WAIT_MS);
+  assert.equal(task.costCredits, 0);
+  const provider = fakeProvider();
+  await dispatchQueuedImageTask(
+    await findTask(task.id),
+    provider.create,
+    queue.readyAt - 1
+  );
+  assert.equal(provider.calls(), 0);
+  assert.equal(
+    readImageTaskInfo((await findTask(task.id)).taskInfo).queue!.readyAt,
+    queue.readyAt
+  );
+  await dispatchQueuedImageTask(
+    await findTask(task.id),
+    provider.create,
+    queue.readyAt
+  );
+  assert.equal(provider.calls(), 1);
+  assert.equal((await findTask(task.id)).taskId, 'provider-task');
+  await dispatchQueuedImageTask(
+    await findTask(task.id),
+    provider.create,
+    queue.readyAt + 1000
+  );
+  assert.equal(provider.calls(), 1);
+});
+
+test('concurrent welcome submissions cannot claim more than one free image', async () => {
+  const result = await Promise.allSettled([welcomeImage(), welcomeImage()]);
+  assert.equal(result.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal((await tasks()).length, 1);
+});
+
+test('free entitlement allows one output, including against direct API batching', async () => {
+  await assert.rejects(welcomeImage(2), /Insufficient credits/);
+  assert.equal((await tasks()).length, 0);
+});
+
+test('purchased credits start immediately and use the priority lane', async () => {
+  await purchase();
+  const task = await welcomeImage();
+  assert.equal(task.costCredits, 17);
+  const queue = readImageTaskInfo(task.taskInfo).queue!;
+  assert.equal(queue.lane, 'priority');
+  assert.equal(queue.readyAt, queue.queuedAt);
+  const provider = fakeProvider();
+  await dispatchQueuedImageTask(
+    await findTask(task.id),
+    provider.create,
+    queue.readyAt
+  );
+  assert.equal(provider.calls(), 1);
+  assert.equal(await getBalance('customer', { paidOnly: true }), 83);
+});
+
+test('requesting priority without payment cannot skip the standard wait', async () => {
+  await grant({ userId: 'customer', credits: 500, scene: 'gift' });
+  const task = await welcomeImage();
+  assert.equal((await requestImagePriority(task)).requiresPayment, true);
+  const provider = fakeProvider();
+  const queue = readImageTaskInfo(task.taskInfo).queue!;
+  await dispatchQueuedImageTask(
+    await findTask(task.id),
+    provider.create,
+    queue.queuedAt + 5000
+  );
+  assert.equal(provider.calls(), 0);
+  assert.equal((await findTask(task.id)).costCredits, 0);
+});
+
+test('payment upgrades the same queued task and concurrent polls charge and submit once', async () => {
+  const task = await welcomeImage();
+  const queue = readImageTaskInfo(task.taskInfo).queue!;
+  await requestImagePriority(task);
+  await purchase();
+  const snapshot = await findTask(task.id);
+  const provider = fakeProvider();
+  await Promise.all([
+    dispatchQueuedImageTask(snapshot, provider.create, queue.queuedAt + 10_000),
+    dispatchQueuedImageTask(snapshot, provider.create, queue.queuedAt + 10_000),
+  ]);
+  const updated = await findTask(task.id);
+  assert.equal(provider.calls(), 1);
+  assert.equal((await tasks()).length, 1);
+  assert.equal(updated.costCredits, 17);
+  assert.equal(readImageTaskInfo(updated.taskInfo).queue!.lane, 'priority');
+  assert.equal(await getBalance('customer', { paidOnly: true }), 83);
+});
+
+test('a priority provider failure refunds the actual payment-backed deduction', async () => {
+  const task = await welcomeImage();
+  await requestImagePriority(task);
+  await purchase();
+  const provider = fakeProvider(true);
+  await dispatchQueuedImageTask(
+    await findTask(task.id),
+    provider.create,
+    readImageTaskInfo(task.taskInfo).queue!.queuedAt + 1000
+  );
+  assert.equal((await findTask(task.id)).status, AITaskStatus.FAILED);
+  assert.equal(await getBalance('customer', { paidOnly: true }), 100);
+});
+
+test('payment after the standard wait expires leaves the welcome image free', async () => {
+  const task = await welcomeImage();
+  await requestImagePriority(task);
+  await purchase();
+  const provider = fakeProvider();
+  await dispatchQueuedImageTask(
+    await findTask(task.id),
+    provider.create,
+    readImageTaskInfo(task.taskInfo).queue!.readyAt
+  );
+  assert.equal(provider.calls(), 1);
+  assert.equal((await findTask(task.id)).costCredits, 0);
+  assert.equal(await getBalance('customer', { paidOnly: true }), 100);
+});
+
+test('a failed free task can be retried without removing its history', async () => {
+  const task = await welcomeImage();
+  await dispatchQueuedImageTask(
+    task,
+    fakeProvider(true).create,
+    readImageTaskInfo(task.taskInfo).queue!.readyAt
+  );
+  assert.equal(
+    (await getImageGenerationAccess('customer')).welcomeAvailable,
+    true
+  );
+  await welcomeImage();
+  assert.equal((await tasks()).length, 2);
+});
+
+test('uncertain stale submissions fail safely and refund rather than duplicate upstream calls', async () => {
+  await purchase();
+  const task = await welcomeImage();
+  const queue = readImageTaskInfo(task.taskInfo).queue!;
+  await claimQueuedImageTask(await findTask(task.id), queue.queuedAt);
+  const provider = fakeProvider();
+  await dispatchQueuedImageTask(
+    await findTask(task.id),
+    provider.create,
+    queue.queuedAt + IMAGE_SUBMISSION_TIMEOUT_MS + 1
+  );
+  assert.equal(provider.calls(), 0);
+  assert.equal((await findTask(task.id)).status, AITaskStatus.FAILED);
+  assert.equal(await getBalance('customer', { paidOnly: true }), 100);
+});
+
+test(
+  'D1 concurrent paid submissions cannot overspend the same balance',
+  { skip: process.env.IMAGE_BILLING_D1 !== '1' },
+  async () => {
+    await purchase({ credits: 17 });
+    const result = await Promise.allSettled([image(), image()]);
+    assert.equal(result.filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal(await getBalance('customer', { paidOnly: true }), 0);
+    const stored = await tasks();
+    assert.equal(
+      stored.filter((t: any) => t.status === AITaskStatus.PENDING).length,
+      1
+    );
+  }
+);
+
+test(
+  'D1 concurrent failure updates refund each payment deduction once',
+  { skip: process.env.IMAGE_BILLING_D1 !== '1' },
+  async () => {
+    await purchase();
+    const task = await image();
+    await Promise.all([
+      updateTask({ taskId: task.id, status: AITaskStatus.FAILED }),
+      updateTask({ taskId: task.id, status: AITaskStatus.FAILED }),
+    ]);
+    assert.equal(await getBalance('customer', { paidOnly: true }), 100);
+  }
+);

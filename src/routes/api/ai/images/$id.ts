@@ -1,9 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { dispatchQueuedImageTask } from '@/server/image-task-runner';
 
 import { AIMediaType, AITaskStatus } from '@/core/ai/types';
 import { getAuth } from '@/core/auth';
 import { findTask, updateTask } from '@/modules/ai-tasks/service';
 import { extractStoredImageUrls } from '@/lib/ai-image-results';
+import { imageQueueStatus } from '@/lib/image-generation-queue';
 import { respData, respErr } from '@/lib/resp';
 
 import {
@@ -34,7 +36,7 @@ async function GET({
     const session = await auth.api.getSession({ headers: request.headers });
     if (!session?.user) return respErr('Unauthorized');
 
-    const task = await findTask(params.id);
+    let task = await findTask(params.id);
     if (
       !task ||
       task.userId !== session.user.id ||
@@ -50,7 +52,14 @@ async function GET({
     ) {
       return respData(toPublicTask(task));
     }
-    if (!task.taskId) return respErr('Image task is missing its provider ID');
+    if (!task.taskId) {
+      task = await dispatchQueuedImageTask(task, () => createEvolinkProvider());
+      if (!task.taskId)
+        return respData({
+          ...toPublicTask(task),
+          queue: imageQueueStatus(task.taskInfo),
+        });
+    }
 
     const provider = await createEvolinkProvider();
     const result = await provider.query({
@@ -70,6 +79,7 @@ async function GET({
       taskStatus: result.taskStatus,
       progress: readProgress(result.taskResult),
       estimatedTime: readEstimatedTime(result.taskResult),
+      queue: imageQueueStatus(task.taskInfo, Date.now(), true),
       // EvoLink returns generated links in `results`. Keep that field name
       // through to the frontend rather than inventing an app-specific shape.
       results: result.taskInfo?.images

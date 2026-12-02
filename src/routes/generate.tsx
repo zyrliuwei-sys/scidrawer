@@ -10,6 +10,7 @@ import {
 } from 'react';
 import {
   useInfiniteQuery,
+  useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
@@ -29,6 +30,7 @@ import {
   Pencil,
   RefreshCw,
   Send,
+  Sparkles,
   Wand2,
   X,
 } from 'lucide-react';
@@ -43,6 +45,7 @@ import {
   calculateImageCreditCost,
   resolveImageBillingResolution,
 } from '@/lib/image-credit-cost';
+import type { ImageQueueStatus } from '@/lib/image-generation-queue';
 import { cn } from '@/lib/utils';
 import { m } from '@/paraglide/messages.js';
 import {
@@ -245,6 +248,7 @@ type EvoLinkImageResult =
 
 type GenerationTaskResponse = {
   id: string;
+  queue?: ImageQueueStatus;
   status:
     | 'pending'
     | 'processing'
@@ -288,6 +292,7 @@ type ActiveGenerationSession = {
   startedAt: number;
   progress: number;
   estimatedTime: number | null;
+  queue?: ImageQueueStatus;
 };
 
 const ACTIVE_GENERATION_STORAGE_KEY = 'scidrawer.active-image-generation.v1';
@@ -302,9 +307,11 @@ async function pollTask(
   startedAt = Date.now()
 ) {
   while (!signal.aborted) {
-    const response = await apiGet<GenerationTaskResponse>(
-      `/api/ai/images/${encodeURIComponent(taskId)}`,
-      { signal }
+    const response = await retryRequest(() =>
+      apiGet<GenerationTaskResponse>(
+        `/api/ai/images/${encodeURIComponent(taskId)}`,
+        { signal }
+      )
     );
     // EvoLink's task endpoint legitimately returns `results: []` while a
     // request is processing. Normalize its completed shapes before updating
@@ -445,6 +452,10 @@ function readActiveGenerationSession(): ActiveGenerationSession | null {
           : 0,
       estimatedTime:
         typeof parsed.estimatedTime === 'number' ? parsed.estimatedTime : null,
+      queue:
+        parsed.queue && ['standard', 'priority'].includes(parsed.queue.lane)
+          ? parsed.queue
+          : undefined,
     };
   } catch {
     return null;
@@ -686,12 +697,30 @@ function FeedProgressCard({
   errorMessage,
   copy,
   onRetry,
+  queue,
+  queueCopy,
+  onPriority,
+  requestingPriority,
 }: {
   status: 'submitting' | 'generating' | 'failed';
   progress: number;
   errorMessage?: string;
   copy: GenerationSessionCopy;
   onRetry: () => void;
+  queue?: ImageQueueStatus;
+  queueCopy: {
+    standard: string;
+    priority: string;
+    waiting: string;
+    starting: string;
+    rendering: string;
+    hint: string;
+    upgrade: string;
+    requested: string;
+    charge: string;
+  };
+  onPriority: () => void;
+  requestingPriority: boolean;
 }) {
   if (status === 'failed') {
     return (
@@ -718,8 +747,60 @@ function FeedProgressCard({
 
   const safeProgress = Math.max(0, Math.min(100, Math.round(progress)));
 
+  if (queue && queue.stage !== 'rendering') {
+    return (
+      <div className="w-full max-w-md self-start rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex items-center justify-between gap-3 text-sm">
+          <span className="font-semibold text-slate-900">
+            {queue.lane === 'standard'
+              ? queueCopy.standard
+              : queueCopy.priority}
+          </span>
+          <LoaderCircle className="size-4 animate-spin text-slate-500" />
+        </div>
+        <p className="mt-3 text-lg font-medium text-slate-900 tabular-nums">
+          {queue.stage === 'waiting' ? queueCopy.waiting : queueCopy.starting}
+        </p>
+        <p className="mt-2 text-sm leading-6 text-slate-500">
+          {queueCopy.hint}
+        </p>
+        {queue.canUpgrade && (
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            {queue.priorityRequested && (
+              <p className="mb-3 text-sm text-slate-600">
+                {queueCopy.requested}
+              </p>
+            )}
+            <Button
+              type="button"
+              className="w-full"
+              disabled={requestingPriority}
+              onClick={onPriority}
+            >
+              {requestingPriority ? (
+                <LoaderCircle className="size-4 animate-spin" />
+              ) : (
+                <Sparkles className="size-4" />
+              )}
+              {queueCopy.upgrade}
+            </Button>
+            <p className="mt-2 text-xs leading-5 text-slate-500">
+              {queueCopy.charge}
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className="flex w-full max-w-[320px] self-start rounded-2xl border border-slate-200 bg-white p-2.5 shadow-[0_2px_12px_rgba(30,41,47,0.06)]">
+    <div className="flex w-full max-w-[320px] flex-col self-start rounded-2xl border border-slate-200 bg-white p-2.5 shadow-[0_2px_12px_rgba(30,41,47,0.06)]">
+      {queue && (
+        <p className="px-2 pb-2 text-xs font-medium text-slate-600">
+          {queue.lane === 'priority' ? queueCopy.priority : queueCopy.standard}{' '}
+          · {queueCopy.rendering}
+        </p>
+      )}
       <div
         role="progressbar"
         aria-label={copy.rendering}
@@ -786,6 +867,9 @@ function GeneratePage() {
   const [isSigningIn, setIsSigningIn] = useState(false);
   // The state machine keeps the real provider task visible while it runs.
   const [genState, dispatchGen] = useReducer(generateReducer, initialState);
+  const [queueStatus, setQueueStatus] = useState<
+    ImageQueueStatus | undefined
+  >();
   // Start with the history canvas closed on small screens so the workspace is
   // unobstructed. On desktop it is docked, so open it on mount there. It also
   // opens automatically when a preview is available (generation completes,
@@ -798,11 +882,28 @@ function GeneratePage() {
   const paywallStatusQuery = useQuery({
     queryKey: ['ai-image-paywall-status', session?.user.id],
     queryFn: () =>
-      apiGet<{ balance: number; paywallDue: boolean }>(
-        '/api/ai/images/welcome-status'
-      ),
+      apiGet<{
+        balance: number;
+        welcomeAvailable: boolean;
+        paywallDue: boolean;
+      }>('/api/ai/images/welcome-status'),
     enabled: Boolean(session?.user),
     staleTime: 30_000,
+  });
+  const priorityMutation = useMutation({
+    mutationFn: (id: string) =>
+      apiPost<{ alreadyStarted: boolean; requiresPayment: boolean }>(
+        `/api/ai/images/${encodeURIComponent(id)}/priority`,
+        {}
+      ),
+    onSuccess: (result) => {
+      if (result.requiresPayment) setPaymentPromptOpen(true);
+      else if (result.alreadyStarted)
+        toast.message(m['generator.queue.already_started']());
+      else toast.success(m['generator.queue.priority_requested']());
+      queryClient.invalidateQueries({ queryKey: ['ai-image-paywall-status'] });
+    },
+    onError: (error: Error) => toast.error(error.message),
   });
   const publicConfigQuery = usePublicConfig();
   const publicConfigs = publicConfigQuery.data ?? {};
@@ -928,6 +1029,7 @@ function GeneratePage() {
     setReferenceImages(activeSession.references);
     setIsGenerating(true);
     setPendingPrompt(activeSession.prompt);
+    setQueueStatus(activeSession.queue);
     dispatchGen({
       type: 'resume',
       jobId: activeSession.taskId,
@@ -947,7 +1049,9 @@ function GeneratePage() {
           ...activeSession,
           progress: currentTask.progress,
           estimatedTime: currentTask.estimatedTime,
+          queue: currentTask.queue,
         };
+        setQueueStatus(currentTask.queue);
         persistActiveGenerationSession(nextSession);
         dispatchGen({
           type: 'task-progress',
@@ -1167,7 +1271,11 @@ function GeneratePage() {
         quality,
         referenceCount: referenceImages.length,
       });
-      if (!billing.data || billing.data.balance < requiredCredits) {
+      if (
+        !billing.data ||
+        (!billing.data.welcomeAvailable &&
+          billing.data.balance < requiredCredits)
+      ) {
         setPaymentPromptOpen(true);
         return;
       }
@@ -1190,6 +1298,7 @@ function GeneratePage() {
     pollingAbortRef.current = controller;
 
     setIsGenerating(true);
+    setQueueStatus(undefined);
     setPendingPrompt(submittedPrompt);
     dispatchGen({ type: 'submit' });
 
@@ -1216,7 +1325,9 @@ function GeneratePage() {
         startedAt: Date.now(),
         progress: task.progress,
         estimatedTime: task.estimatedTime,
+        queue: task.queue,
       };
+      setQueueStatus(task.queue);
       persistActiveGenerationSession(activeSession);
       dispatchGen({
         type: 'task-created',
@@ -1230,7 +1341,9 @@ function GeneratePage() {
           ...activeSession,
           progress: currentTask.progress,
           estimatedTime: currentTask.estimatedTime,
+          queue: currentTask.queue,
         };
+        setQueueStatus(currentTask.queue);
         persistActiveGenerationSession(nextSession);
         dispatchGen({
           type: 'task-progress',
@@ -1780,6 +1893,25 @@ function GeneratePage() {
                           }
                           copy={SESSION_COPY}
                           onRetry={restartGeneration}
+                          queue={queueStatus}
+                          requestingPriority={priorityMutation.isPending}
+                          onPriority={() => {
+                            if (genState.status === 'generating')
+                              priorityMutation.mutate(genState.jobId);
+                          }}
+                          queueCopy={{
+                            standard: m['generator.queue.standard'](),
+                            priority: m['generator.queue.priority'](),
+                            waiting: m['generator.queue.waiting']({
+                              seconds: queueStatus?.remainingSeconds ?? 0,
+                            }),
+                            starting: m['generator.queue.starting'](),
+                            rendering: m['generator.queue.rendering'](),
+                            hint: m['generator.queue.hint'](),
+                            upgrade: m['generator.queue.upgrade'](),
+                            requested: m['generator.queue.payment_pending'](),
+                            charge: m['generator.queue.charge'](),
+                          }}
                         />
                       </article>
                     )}

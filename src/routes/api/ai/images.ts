@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { dispatchQueuedImageTask } from '@/server/image-task-runner';
 
 import {
   EVOLINK_GPT_IMAGE_2_MODEL,
@@ -8,20 +9,21 @@ import {
 import { AIMediaType, AITaskStatus, type AIFile } from '@/core/ai/types';
 import { getAuth } from '@/core/auth';
 import {
-  attachProviderTask,
   createTask,
+  getImageGenerationAccess,
   getTasks,
-  updateTask,
 } from '@/modules/ai-tasks/service';
 import { getAllConfigs, type ConfigMap } from '@/modules/config/service';
-import { getBalance } from '@/modules/credits/service';
 import { getStorage } from '@/modules/storage/service';
 import { extractStoredImageUrls } from '@/lib/ai-image-results';
 import {
   calculateImageCreditCost,
   resolveImageBillingResolution,
 } from '@/lib/image-credit-cost';
-import { imageQueue } from '@/lib/queue';
+import {
+  imageQueueStatus,
+  readImageTaskInfo,
+} from '@/lib/image-generation-queue';
 import { enforceMinIntervalRateLimit } from '@/lib/rate-limit';
 import { respData, respErr } from '@/lib/resp';
 
@@ -133,14 +135,19 @@ async function POST({ request }: { request: Request }) {
       referenceCount: validation.options.image_urls?.length ?? 0,
       count: validation.count,
     });
-    if ((await getBalance(session.user.id, { paidOnly: true })) < costCredits) {
+    const access = await getImageGenerationAccess(session.user.id);
+    if (
+      access.balance < costCredits &&
+      (!access.welcomeAvailable || validation.count !== 1)
+    ) {
       return respErr('Insufficient credits', { status: 402 });
     }
-    const provider = await createEvolinkProvider(configs);
+    if (!configs.evolink_api_key)
+      return respErr('EvoLink API key is not configured');
     const task = await createTask({
       userId: session.user.id,
       mediaType: AIMediaType.IMAGE,
-      provider: provider.name,
+      provider: 'evolink',
       model: EVOLINK_GPT_IMAGE_2_MODEL,
       prompt: validation.prompt,
       // The price scales with quality, pixel tier, reference inputs, and the
@@ -148,49 +155,28 @@ async function POST({ request }: { request: Request }) {
       // provider task later fails (see `revoke()` in @/modules/credits).
       costCredits,
       options: validation.options,
+      allowWelcomeImage: true,
     });
-
-    try {
-      // Serialize generation submissions so concurrent users don't slam the
-      // upstream provider at the same moment and trigger its rate limits.
-      const result = await imageQueue.enqueue(() =>
-        provider.generate({
-          params: {
-            mediaType: AIMediaType.IMAGE,
-            model: EVOLINK_GPT_IMAGE_2_MODEL,
-            prompt: validation.prompt,
-            options: validation.options,
-            async: true,
-          },
-        })
-      );
-
-      await attachProviderTask({
-        taskId: task.id,
-        providerTaskId: result.taskId,
-        taskResult: result.taskResult,
-      });
-
-      return respData({
-        id: task.id,
-        providerTaskId: result.taskId,
-        welcomeGeneration: false,
-        // Keep EvoLink's status vocabulary (`pending`, `processing`,
-        // `completed`, `failed`) so the client can consume the provider's
-        // documented task shape directly.
-        status: readEvolinkStatus(result.taskResult, result.taskStatus),
-        taskStatus: result.taskStatus,
-        progress: readProgress(result.taskResult),
-        estimatedTime: readEstimatedTime(result.taskResult),
-      });
-    } catch (error) {
-      await updateTask({
-        taskId: task.id,
-        status: AITaskStatus.FAILED,
-        taskResult: { error: errorMessage(error) },
-      });
-      throw error;
-    }
+    const dispatched = await dispatchQueuedImageTask(task, () =>
+      createEvolinkProvider(configs)
+    );
+    const result = parseJsonObject(dispatched.taskResult);
+    return respData({
+      id: task.id,
+      providerTaskId: dispatched.taskId,
+      welcomeGeneration:
+        readImageTaskInfo(dispatched.taskInfo).welcomeImageGeneration === true,
+      status: dispatched.status,
+      taskStatus: dispatched.status,
+      progress: readProgress(result),
+      estimatedTime: readEstimatedTime(result),
+      queue: imageQueueStatus(
+        dispatched.taskInfo,
+        Date.now(),
+        Boolean(dispatched.taskId)
+      ),
+      error: result.error,
+    });
   } catch (error) {
     console.error('EvoLink image generation failed:', error);
     return respErr(errorMessage(error));
