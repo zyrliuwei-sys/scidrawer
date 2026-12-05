@@ -55,11 +55,8 @@ const {
 } = await import('../src/modules/ai-tasks/service');
 const { dispatchQueuedImageTask } =
   await import('../src/server/image-task-runner');
-const {
-  readImageTaskInfo,
-  STANDARD_IMAGE_WAIT_MS,
-  IMAGE_SUBMISSION_TIMEOUT_MS,
-} = await import('../src/lib/image-generation-queue');
+const { readImageTaskInfo, IMAGE_SUBMISSION_TIMEOUT_MS } =
+  await import('../src/lib/image-generation-queue');
 
 const migration = await readFile(
   new URL('../drizzle/d1/0000_stiff_surge.sql', import.meta.url),
@@ -249,10 +246,10 @@ function fakeProvider(fail = false) {
   };
 }
 
-test('welcome image waits 120 seconds in persisted storage before submission', async () => {
+test('welcome image waits three minutes in persisted storage before submission', async () => {
   const task = await welcomeImage();
   const queue = readImageTaskInfo(task.taskInfo).queue!;
-  assert.equal(queue.readyAt - queue.queuedAt, STANDARD_IMAGE_WAIT_MS);
+  assert.equal(queue.readyAt - queue.queuedAt, 180_000);
   assert.equal(task.costCredits, 0);
   const provider = fakeProvider();
   await dispatchQueuedImageTask(

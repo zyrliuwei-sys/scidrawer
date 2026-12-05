@@ -1,4 +1,4 @@
-export const STANDARD_IMAGE_WAIT_MS = 120_000;
+export const STANDARD_IMAGE_WAIT_MS = 180_000;
 export const IMAGE_SUBMISSION_TIMEOUT_MS = 120_000;
 
 export type ImageQueueInfo = {
