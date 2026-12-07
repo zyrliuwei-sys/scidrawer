@@ -156,6 +156,9 @@ async function POST({ request }: { request: Request }) {
       costCredits,
       options: validation.options,
       allowWelcomeImage: true,
+      // The free image renders at the lowest quality; paid images keep the
+      // user's chosen settings.
+      welcomeOptions: welcomeImageOptions(validation.options),
     });
     const dispatched = await dispatchQueuedImageTask(task, () =>
       createEvolinkProvider(configs)
@@ -377,6 +380,38 @@ function hasValidHttpUrl(value: string | undefined): boolean {
   } catch {
     return false;
   }
+}
+
+/** Lowest-cost settings for the free welcome image: low quality, 1K tier. */
+function welcomeImageOptions(
+  options: EvolinkImageOptions
+): EvolinkImageOptions {
+  return {
+    ...options,
+    size: welcomeImageSize(options.size),
+    resolution: '1K',
+    quality: 'low',
+  };
+}
+
+/** Custom pixel sizes above the 1K tier fall back to the closest ratio preset. */
+function welcomeImageSize(size: string | undefined): string | undefined {
+  const match = /^(\d{1,4})x(\d{1,4})$/.exec(size ?? '');
+  if (!match || resolveImageBillingResolution({ size }) === '1K') return size;
+  const target = Math.log(Number(match[1]) / Number(match[2]));
+  let best = '1:1';
+  for (const ratio of RATIO_SIZES) {
+    const [w, h] = ratio.split(':').map(Number);
+    if (
+      Math.abs(Math.log(w / h) - target) <
+      Math.abs(
+        Math.log(Number(best.split(':')[0]) / Number(best.split(':')[1])) -
+          target
+      )
+    )
+      best = ratio;
+  }
+  return best;
 }
 
 function isValidSize(size: string): boolean {

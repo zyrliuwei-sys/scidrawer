@@ -339,6 +339,46 @@ test('payment upgrades the same queued task and concurrent polls charge and subm
   assert.equal(await getBalance('customer', { paidOnly: true }), 83);
 });
 
+test('the free image renders at low quality and paying restores the chosen settings', async () => {
+  const paid = { n: 1, size: '1:1', resolution: '2K', quality: 'high' };
+  const low = { n: 1, size: '1:1', resolution: '1K', quality: 'low' };
+  const lowTask = async () =>
+    createTask({
+      userId: 'customer',
+      mediaType: 'image',
+      provider: 'evolink',
+      model: 'gpt-image-2',
+      prompt: 'A cell diagram',
+      costCredits: 17,
+      options: paid,
+      welcomeOptions: low,
+      allowWelcomeImage: true,
+    });
+  const task = await lowTask();
+  assert.deepEqual(JSON.parse(task.options), low);
+  await requestImagePriority(task);
+  await purchase();
+  let sent: any;
+  await dispatchQueuedImageTask(
+    await findTask(task.id),
+    async () =>
+      ({
+        generate: async ({ params }: any) => {
+          sent = params.options;
+          return { taskId: 'p', taskStatus: 'processing', taskResult: {} };
+        },
+      }) as any,
+    readImageTaskInfo(task.taskInfo).queue!.queuedAt + 1000
+  );
+  assert.deepEqual(sent, paid);
+  const updated = await findTask(task.id);
+  assert.deepEqual(JSON.parse(updated.options), paid);
+  assert.equal(
+    readImageTaskInfo(updated.taskInfo).queue!.paidOptions,
+    undefined
+  );
+});
+
 test('a priority provider failure refunds the actual payment-backed deduction', async () => {
   const task = await welcomeImage();
   await requestImagePriority(task);

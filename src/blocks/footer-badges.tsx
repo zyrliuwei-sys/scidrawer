@@ -1,5 +1,6 @@
 import { getRouteApi } from '@tanstack/react-router';
 import { DEFAULT_FOOTER_BADGES } from '@/features/footer-badges/defaults';
+import { SITE_FEATURED_BADGES } from '@/features/footer-badges/featured';
 import { parseStoredFooterBadges } from '@/features/footer-badges/validation';
 
 import { m } from '@/paraglide/messages.js';
@@ -19,7 +20,7 @@ export function FooterBadges({ className }: { className?: string }) {
 
   return (
     <FooterBadgeList
-      badges={badges}
+      badges={[...SITE_FEATURED_BADGES, ...badges]}
       className={className}
       label={m['landing.footer.featured_on']()}
     />

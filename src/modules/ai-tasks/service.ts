@@ -31,6 +31,8 @@ export async function createTask(params: {
   options?: any;
   /** Server-only opt-in for the single welcome image on the standard lane. */
   allowWelcomeImage?: boolean;
+  /** Lower-cost options used instead of `options` when the free welcome image is selected. */
+  welcomeOptions?: any;
 }): Promise<any> {
   const { userId, mediaType, provider, model, prompt, costCredits, options } =
     params;
@@ -60,6 +62,8 @@ export async function createTask(params: {
     if (isImage && !welcome && paidBalance < (costCredits ?? 0))
       throw new Error('Insufficient credits');
     const effectiveCostCredits = welcome ? 0 : (costCredits ?? 0);
+    const taskOptions =
+      welcome && params.welcomeOptions ? params.welcomeOptions : options;
     const now = Date.now();
     const info = isImage
       ? {
@@ -69,6 +73,9 @@ export async function createTask(params: {
             queuedAt: now,
             readyAt: now + (welcome ? STANDARD_IMAGE_WAIT_MS : 0),
             creditCost: costCredits!,
+            ...(welcome && params.welcomeOptions
+              ? { paidOptions: options }
+              : {}),
           },
         }
       : {};
@@ -81,7 +88,7 @@ export async function createTask(params: {
       provider,
       model,
       prompt,
-      options: options ? JSON.stringify(options) : null,
+      options: taskOptions ? JSON.stringify(taskOptions) : null,
       status: AITaskStatus.PENDING,
       costCredits: effectiveCostCredits,
       taskInfo: isImage ? JSON.stringify(info) : null,
@@ -227,6 +234,7 @@ export async function chargeClaimedImagePriority(task: any, now: number) {
     description: 'Priority image generation',
     metadata: JSON.stringify({ taskId: task.id }),
   });
+  const { paidOptions, ...queueRest } = info.queue;
   if (!result.success) {
     const { claimedAt: _, ...queue } = info.queue;
     await db()
@@ -243,11 +251,15 @@ export async function chargeClaimedImagePriority(task: any, now: number) {
       .update(aiTask)
       .set({
         costCredits: info.queue.creditCost,
+        // Paying restores the full-quality settings the user originally chose.
+        ...(paidOptions !== undefined
+          ? { options: JSON.stringify(paidOptions) }
+          : {}),
         taskInfo: JSON.stringify({
           ...info,
           welcomeImageGeneration: false,
           creditId: result.consumedCredit.id,
-          queue: { ...info.queue, lane: 'priority', readyAt: now },
+          queue: { ...queueRest, lane: 'priority', readyAt: now },
         }),
       })
       .where(eq(aiTask.id, task.id))

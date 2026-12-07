@@ -8,6 +8,8 @@ export type ImageQueueInfo = {
   creditCost: number;
   priorityRequested?: boolean;
   claimedAt?: number;
+  /** Settings the user asked for; the free image renders with cheaper ones until priority is paid. */
+  paidOptions?: unknown;
 };
 
 export type ImageQueueStatus = {

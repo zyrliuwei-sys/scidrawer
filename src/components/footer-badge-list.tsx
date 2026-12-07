@@ -31,7 +31,7 @@ function BadgeRow({
           <FooterBadgeLink
             badge={badge}
             hidden={hidden || index >= originalCount}
-            className="flex h-12 items-center transition-opacity hover:opacity-80"
+            className="flex h-12 items-center gap-3 text-sm font-semibold whitespace-nowrap text-neutral-100 transition-opacity hover:opacity-80"
             imageClassName="h-full w-auto max-w-[260px] object-contain"
           />
         </li>
