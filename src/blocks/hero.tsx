@@ -1,24 +1,12 @@
-import { useState, type FormEvent } from 'react';
 import { ArrowRight, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
 
-import { Link, useRouter } from '@/core/i18n/navigation';
+import { Link } from '@/core/i18n/navigation';
 import { cn } from '@/lib/utils';
 import { m } from '@/paraglide/messages.js';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { HomeGenerator } from '@/blocks/home-generator';
 
 export function Hero() {
-  const router = useRouter();
-  const [prompt, setPrompt] = useState('');
-
-  const startGeneration = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const trimmedPrompt = prompt.trim();
-    if (trimmedPrompt.length < 3) return;
-    router.push(`/generate?prompt=${encodeURIComponent(trimmedPrompt)}`);
-  };
-
   return (
     <section
       aria-labelledby="hero-title"
@@ -35,30 +23,8 @@ export function Hero() {
         <p className="text-muted-foreground max-w-xl py-8 text-left text-base md:text-lg">
           {m['landing.hero.subheadline']()}
         </p>
-        <div className="w-full max-w-[620px]">
-          <form onSubmit={startGeneration}>
-            <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center">
-              <label className="sr-only" htmlFor="research-figure-brief">
-                {m['landing.hero.prompt_label']()}
-              </label>
-              <Input
-                id="research-figure-brief"
-                aria-label={m['landing.hero.prompt_label']()}
-                className="border-border bg-card placeholder:text-muted-foreground hover:border-foreground/25 focus-visible:border-primary h-[62px] rounded-[18px] px-6 text-base shadow-[0_12px_24px_rgba(15,23,42,0.08)] transition-[border-color,box-shadow,transform] duration-300 hover:-translate-y-px hover:shadow-[0_16px_30px_rgba(15,23,42,0.12)] focus-visible:-translate-y-px focus-visible:shadow-[0_18px_34px_rgba(15,23,42,0.14)] focus-visible:ring-0 dark:shadow-black/25"
-                onChange={(event) => setPrompt(event.target.value)}
-                placeholder={m['landing.hero.prompt_placeholder']()}
-                required
-                value={prompt}
-              />
-              <Button
-                className="h-[62px] w-full shrink-0 rounded-[18px] px-8 text-base font-semibold shadow-[0_14px_28px_rgba(15,23,42,0.2)] transition-[background-color,box-shadow,transform] duration-300 hover:-translate-y-px hover:shadow-[0_18px_32px_rgba(15,23,42,0.24)] active:translate-y-0 sm:w-auto"
-                disabled={prompt.trim().length < 3}
-                type="submit"
-              >
-                {m['landing.hero.prompt_submit']()}
-              </Button>
-            </div>
-          </form>
+        <div className="w-full max-w-3xl">
+          <HomeGenerator />
 
           <p className="text-muted-foreground mt-6 inline-flex items-center gap-2 text-sm font-medium">
             <Sparkles className="text-primary size-4" aria-hidden="true" />
