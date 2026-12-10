@@ -47,6 +47,7 @@ export function GenerationGateDialogs({
   prompt,
   authReturnPath,
   checkoutRedirect,
+  onBeforeAuth,
 }: {
   signInOpen: boolean;
   onSignInOpenChange: (open: boolean) => void;
@@ -58,6 +59,8 @@ export function GenerationGateDialogs({
   authReturnPath: string;
   /** Locale-free path the hosted checkout returns to. */
   checkoutRedirect: string;
+  /** Runs right before leaving for sign-in or sign-up (save extra draft state). */
+  onBeforeAuth?: () => void;
 }) {
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -87,6 +90,7 @@ export function GenerationGateDialogs({
   const keepDraftForAutoGeneration = () => {
     persistGuestPrompt(prompt);
     persistGuestAutoGeneration();
+    onBeforeAuth?.();
   };
 
   const handleEmailSignIn = async (event: FormEvent<HTMLFormElement>) => {

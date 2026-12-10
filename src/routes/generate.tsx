@@ -36,6 +36,7 @@ import {
   MODELS,
   QUALITIES,
   RESOLUTIONS,
+  takeGenerationDraft,
   takeGuestAutoGeneration,
   takeGuestPrompt,
   taskPreviewUrls,
@@ -397,6 +398,19 @@ function GeneratePage() {
 
   useEffect(() => {
     if (!session?.user) return;
+    // A draft handed over from the homepage carries every composer setting.
+    const draft = takeGenerationDraft();
+    if (draft) {
+      takeGuestPrompt();
+      takeGuestAutoGeneration();
+      setPrompt(draft.prompt);
+      setAspect(draft.aspect);
+      setResolution(draft.resolution);
+      setQuality(draft.quality);
+      setReferenceImages(draft.references);
+      if (draft.autoGenerate) setShouldAutoGenerate(true);
+      return;
+    }
     const savedPrompt = takeGuestPrompt();
     const shouldGenerate = takeGuestAutoGeneration();
     if (!starterPrompt && savedPrompt) setPrompt(savedPrompt);

@@ -1,39 +1,27 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
-  ArrowRight,
   Check,
   ChevronDown,
-  Download,
   Image as ImageIcon,
-  ImageOff,
   LoaderCircle,
-  RefreshCw,
   Send,
   X,
 } from 'lucide-react';
 
-import { Link } from '@/core/i18n/navigation';
-import { cn } from '@/lib/utils';
+import { useSession } from '@/core/auth/client';
+import { useRouter } from '@/core/i18n/navigation';
 import { m } from '@/paraglide/messages.js';
 import {
   IMAGE_SIZES,
+  persistGenerationDraft,
   QUALITIES,
   RESOLUTIONS,
-  takeGuestAutoGeneration,
-  takeGuestPrompt,
-  useImageGeneration,
-  type GeneratedImage,
   type ImageQuality,
   type ImageResolution,
   type ImageSize,
 } from '@/hooks/use-image-generation';
-import { useImagePreview } from '@/hooks/use-image-preview';
 import { useReferenceImages } from '@/hooks/use-reference-images';
 import { GenerationGateDialogs } from '@/components/generator/generation-gate-dialogs';
-import {
-  FeedProgressCard,
-  queueCopy,
-} from '@/components/generator/generation-queue-card';
 import { ReferenceImagePreview } from '@/components/generator/reference-image-preview';
 import { Button } from '@/components/ui/button';
 import {
@@ -44,8 +32,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Textarea } from '@/components/ui/textarea';
 
-const MODEL_NAME = 'GPT Image 2' as const;
-
 const QUALITY_LABEL: Record<ImageQuality, () => string> = {
   low: () => m['landing.generator.quality_low'](),
   medium: () => m['landing.generator.quality_medium'](),
@@ -53,85 +39,48 @@ const QUALITY_LABEL: Record<ImageQuality, () => string> = {
 };
 
 /**
- * A compact image generator for the homepage hero. Shares the generation
- * engine, credit gates and free-queue rules with /generate; the full
- * workspace (history, flowcharts, SVG tools) stays one click away.
+ * The homepage prompt composer. It collects the prompt and settings, then
+ * hands them to /generate, where the image is generated and shown. Guests
+ * sign in first and land on /generate with generation already starting.
  */
 export function HomeGenerator() {
+  const router = useRouter();
+  const { data: session } = useSession();
   const [prompt, setPrompt] = useState('');
   const [aspect, setAspect] = useState<ImageSize>('1:1');
   const [resolution, setResolution] = useState<ImageResolution>('1K');
   const [quality, setQuality] = useState<ImageQuality>('medium');
-  const [result, setResult] = useState<GeneratedImage | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
-  const [paymentOpen, setPaymentOpen] = useState(false);
-  const [shouldAutoGenerate, setShouldAutoGenerate] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const {
     referenceImages,
-    setReferenceImages,
     isUploadingReferences,
     handleReferenceImages,
     removeReferenceImage,
   } = useReferenceImages();
 
-  const generation = useImageGeneration({
-    onComplete: setResult,
-    onResume: (active) => {
-      setPrompt(active.prompt);
-      setAspect(active.aspect);
-      setResolution(active.resolution);
-      setQuality(active.quality);
-      setReferenceImages(active.references);
-    },
-    onNeedSignIn: () => setSignInOpen(true),
-    onNeedPayment: () => setPaymentOpen(true),
-  });
-  const { genState, queueStatus, isGenerating, isCheckingCredits, signedIn } =
-    generation;
+  const canSubmit = prompt.trim().length >= 3 && !isUploadingReferences;
 
-  const canSubmit =
-    prompt.trim().length >= 3 &&
-    !isGenerating &&
-    !isCheckingCredits &&
-    !isUploadingReferences;
-
-  const input = () => ({
-    prompt,
-    aspect,
-    resolution,
-    quality,
-    model: MODEL_NAME,
-    references: referenceImages,
-  });
+  const saveDraft = () =>
+    persistGenerationDraft({
+      prompt: prompt.trim(),
+      aspect,
+      resolution,
+      quality,
+      references: referenceImages,
+      autoGenerate: true,
+    });
 
   const submit = (event?: FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
     if (!canSubmit) return;
-    setResult(null);
-    void generation.submit(input());
+    if (!session?.user) {
+      setSignInOpen(true);
+      return;
+    }
+    saveDraft();
+    router.push('/generate');
   };
-
-  // A guest who signed in from the homepage comes back here with their draft;
-  // generation resumes automatically (credit checks still apply).
-  useEffect(() => {
-    if (!signedIn) return;
-    const savedPrompt = takeGuestPrompt();
-    const shouldGenerate = takeGuestAutoGeneration();
-    if (savedPrompt) setPrompt(savedPrompt);
-    if (shouldGenerate && savedPrompt) setShouldAutoGenerate(true);
-  }, [signedIn]);
-
-  useEffect(() => {
-    if (!shouldAutoGenerate || !canSubmit) return;
-    setShouldAutoGenerate(false);
-    submit();
-  });
-
-  const showStatus =
-    genState.status === 'submitting' ||
-    genState.status === 'generating' ||
-    genState.status === 'failed';
 
   return (
     <div id="generator" className="w-full scroll-mt-24">
@@ -196,7 +145,7 @@ export function HomeGenerator() {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={isUploadingReferences || isGenerating}
+              disabled={isUploadingReferences}
               aria-label={m['landing.generator.add_reference']()}
               title={m['landing.generator.add_reference']()}
               className="border-border hover:bg-muted flex size-9 items-center justify-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50"
@@ -241,55 +190,21 @@ export function HomeGenerator() {
             disabled={!canSubmit}
             className="h-10 rounded-[12px] px-5 font-semibold"
           >
-            {isCheckingCredits || generation.isRunning ? (
-              <LoaderCircle className="size-4 animate-spin" />
-            ) : (
-              <Send className="size-4" />
-            )}
+            <Send className="size-4" />
             {m['landing.hero.prompt_submit']()}
           </Button>
         </div>
       </form>
 
-      {showStatus && (
-        <div className="mt-5 flex flex-col">
-          <FeedProgressCard
-            status={
-              genState.status === 'submitting' ||
-              genState.status === 'generating'
-                ? genState.status
-                : 'failed'
-            }
-            progress={genState.status === 'generating' ? genState.progress : 0}
-            errorMessage={
-              genState.status === 'failed' ? genState.error.message : undefined
-            }
-            copy={{
-              imageUnavailable: m['landing.generator.failed'](),
-              retry: m['landing.generator.retry'](),
-              rendering: m['generator.queue.rendering'](),
-            }}
-            onRetry={() => submit()}
-            queue={queueStatus}
-            queueCopy={queueCopy(queueStatus)}
-            onPriority={generation.requestPriority}
-            requestingPriority={generation.isRequestingPriority}
-          />
-        </div>
-      )}
-
-      {result && !showStatus && (
-        <GeneratedResult image={result} onRegenerate={() => submit()} />
-      )}
-
       <GenerationGateDialogs
         signInOpen={signInOpen}
         onSignInOpenChange={setSignInOpen}
-        paymentOpen={paymentOpen}
-        onPaymentOpenChange={setPaymentOpen}
+        paymentOpen={false}
+        onPaymentOpenChange={() => {}}
         prompt={prompt}
-        authReturnPath="/"
-        checkoutRedirect="/"
+        authReturnPath="/generate"
+        checkoutRedirect="/generate"
+        onBeforeAuth={saveDraft}
       />
     </div>
   );
@@ -330,69 +245,5 @@ function ParameterMenu<T extends string>({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-function GeneratedResult({
-  image,
-  onRegenerate,
-}: {
-  image: GeneratedImage;
-  onRegenerate: () => void;
-}) {
-  const { objectUrl, status, retry } = useImagePreview(image.src);
-
-  return (
-    <figure className="mt-5 flex flex-col gap-3">
-      <div className="border-border bg-card flex min-h-[200px] items-center justify-center overflow-hidden rounded-2xl border">
-        {status === 'loading' && (
-          <LoaderCircle className="text-muted-foreground size-5 animate-spin" />
-        )}
-        {status === 'error' && (
-          <button
-            type="button"
-            onClick={retry}
-            className="text-muted-foreground hover:text-foreground flex flex-col items-center gap-2 px-6 py-8 text-sm"
-          >
-            <ImageOff className="size-5" />
-            {m['landing.generator.image_unavailable']()}
-          </button>
-        )}
-        {objectUrl && status === 'ready' && (
-          <img
-            src={objectUrl}
-            alt={image.prompt || m['landing.generator.result_alt']()}
-            className="max-h-[520px] w-auto max-w-full object-contain"
-          />
-        )}
-      </div>
-      <figcaption className="flex flex-wrap items-center gap-2">
-        <a
-          href={image.downloadUrl ?? image.src}
-          download={image.name}
-          className={cn(
-            'border-border hover:bg-muted inline-flex h-9 items-center gap-1.5 rounded-full border px-4 text-sm font-medium transition-colors'
-          )}
-        >
-          <Download className="size-4" />
-          {m['landing.generator.download']()}
-        </a>
-        <button
-          type="button"
-          onClick={onRegenerate}
-          className="border-border hover:bg-muted inline-flex h-9 items-center gap-1.5 rounded-full border px-4 text-sm font-medium transition-colors"
-        >
-          <RefreshCw className="size-4" />
-          {m['landing.generator.regenerate']()}
-        </button>
-        <Link
-          href="/generate"
-          className="text-primary inline-flex h-9 items-center gap-1.5 px-2 text-sm font-medium hover:underline"
-        >
-          {m['landing.generator.open_workspace']()}
-          <ArrowRight className="size-4" />
-        </Link>
-      </figcaption>
-    </figure>
   );
 }

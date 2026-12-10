@@ -335,6 +335,55 @@ export function takeGuestAutoGeneration() {
   }
 }
 
+const GENERATION_DRAFT_STORAGE_KEY = 'scidrawer.generation-draft.v1';
+
+/** Composer settings handed from another page (the homepage) to /generate. */
+export type GenerationDraft = Omit<GenerationInput, 'model'> & {
+  /** Start generating as soon as /generate loads for a signed-in user. */
+  autoGenerate: boolean;
+};
+
+export function persistGenerationDraft(draft: GenerationDraft) {
+  try {
+    window.sessionStorage.setItem(
+      GENERATION_DRAFT_STORAGE_KEY,
+      JSON.stringify(draft)
+    );
+  } catch {
+    // Without storage the user simply lands on /generate with an empty composer.
+  }
+}
+
+export function takeGenerationDraft(): GenerationDraft | null {
+  try {
+    const raw = window.sessionStorage.getItem(GENERATION_DRAFT_STORAGE_KEY);
+    window.sessionStorage.removeItem(GENERATION_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GenerationDraft>;
+    if (
+      typeof parsed.prompt !== 'string' ||
+      !parsed.prompt.trim() ||
+      !IMAGE_SIZES.includes(parsed.aspect as ImageSize) ||
+      !RESOLUTIONS.includes(parsed.resolution as ImageResolution) ||
+      !QUALITIES.includes(parsed.quality as ImageQuality)
+    ) {
+      return null;
+    }
+    return {
+      prompt: parsed.prompt,
+      aspect: parsed.aspect as ImageSize,
+      resolution: parsed.resolution as ImageResolution,
+      quality: parsed.quality as ImageQuality,
+      references: Array.isArray(parsed.references)
+        ? parsed.references.filter(isReferenceImage)
+        : [],
+      autoGenerate: parsed.autoGenerate === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function waitForNextPoll(milliseconds: number, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const timer = window.setTimeout(resolve, milliseconds);
