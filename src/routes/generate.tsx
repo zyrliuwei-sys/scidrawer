@@ -22,6 +22,7 @@ import { useSession } from '@/core/auth/client';
 import { useRouter } from '@/core/i18n/navigation';
 import { getSiteUrl } from '@/config';
 import { apiGet } from '@/lib/api-client';
+import { figureEvent, type FigureOrigin } from '@/lib/figure-events';
 import { cn } from '@/lib/utils';
 import { m } from '@/paraglide/messages.js';
 import {
@@ -34,6 +35,7 @@ import {
   fileNameFromUrl,
   IMAGE_SIZES,
   MODELS,
+  persistGenerationDraft,
   QUALITIES,
   RESOLUTIONS,
   takeGenerationDraft,
@@ -315,6 +317,7 @@ function GeneratePage() {
   const { data: session } = useSession();
   const router = useRouter();
   const [prompt, setPrompt] = useState(starterPrompt ?? '');
+  const [origin, setOrigin] = useState<FigureOrigin>();
   const [workspaceMode, setWorkspaceMode] =
     useState<GeneratorWorkspaceMode>('illustration');
   const [selectedExampleId, setSelectedExampleId] = useState<string | null>(
@@ -352,6 +355,7 @@ function GeneratePage() {
       setActiveImageId(image.id);
     },
     onResume: (active) => {
+      setOrigin(active.origin);
       setPrompt(active.prompt);
       setAspect(active.aspect);
       setResolution(active.resolution);
@@ -397,13 +401,13 @@ function GeneratePage() {
   }, [starterPrompt]);
 
   useEffect(() => {
-    if (!session?.user) return;
-    // A draft handed over from the homepage carries every composer setting.
-    const draft = takeGenerationDraft();
+    // Editable presets are available to guests. Automatic generation waits for auth.
+    const draft = takeGenerationDraft(Boolean(session?.user));
     if (draft) {
       takeGuestPrompt();
       takeGuestAutoGeneration();
       setPrompt(draft.prompt);
+      setOrigin(draft.origin);
       setAspect(draft.aspect);
       setResolution(draft.resolution);
       setQuality(draft.quality);
@@ -411,6 +415,7 @@ function GeneratePage() {
       if (draft.autoGenerate) setShouldAutoGenerate(true);
       return;
     }
+    if (!session?.user) return;
     const savedPrompt = takeGuestPrompt();
     const shouldGenerate = takeGuestAutoGeneration();
     if (!starterPrompt && savedPrompt) setPrompt(savedPrompt);
@@ -497,6 +502,7 @@ function GeneratePage() {
     // Regenerate-from-history passes the original values explicitly; a plain
     // submit reads the current composer state.
     await generation.submit({
+      origin: override ? undefined : origin,
       prompt: override?.prompt ?? prompt,
       aspect: override?.aspect ?? aspect,
       resolution,
@@ -549,9 +555,7 @@ function GeneratePage() {
     router,
   ]);
 
-  // Where a guest lands after signing in or up. The prompt itself travels via
-  // localStorage (it can be long); the canvas ratio rides in the URL so a
-  // preset from a landing page (e.g. 16:9 graphical abstract) survives.
+  // Private drafts never belong in checkout URLs.
   const authReturnPath = `/generate?aspect=${encodeURIComponent(aspect)}`;
 
   const selectPreviewImage = (id: string) => {
@@ -571,6 +575,7 @@ function GeneratePage() {
   const restartGeneration = () => {
     if (isUploadingReferences) return;
     generation.restart({
+      origin,
       prompt,
       aspect,
       resolution,
@@ -649,7 +654,10 @@ function GeneratePage() {
   };
 
   return (
-    <div className="flex min-h-screen w-full min-w-0 flex-1 flex-col overflow-hidden bg-white text-neutral-900 md:flex-row">
+    <div
+      data-clarity-mask="true"
+      className="flex min-h-screen w-full min-w-0 flex-1 flex-col overflow-hidden bg-white text-neutral-900 md:flex-row"
+    >
       <FigpadWorkspaceSidebar
         open={open}
         onOpenChange={setOpen}
@@ -1174,7 +1182,30 @@ function GeneratePage() {
         onPaymentOpenChange={setPaymentPromptOpen}
         prompt={prompt}
         authReturnPath={authReturnPath}
-        checkoutRedirect={`/generate?prompt=${encodeURIComponent(prompt.trim())}&aspect=${encodeURIComponent(aspect)}`}
+        onBeforeAuth={() =>
+          persistGenerationDraft({
+            prompt,
+            aspect,
+            resolution,
+            quality,
+            references: referenceImages,
+            origin,
+            autoGenerate: true,
+          })
+        }
+        checkoutRedirect="/generate"
+        onCheckoutStarted={() => {
+          persistGenerationDraft({
+            prompt,
+            aspect,
+            resolution,
+            quality,
+            references: referenceImages,
+            origin,
+            autoGenerate: false,
+          });
+          figureEvent('checkout_start', origin);
+        }}
       />
     </div>
   );

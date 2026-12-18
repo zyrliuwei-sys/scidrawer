@@ -1,12 +1,11 @@
 import { useId, useState } from 'react';
 import { ArrowRight, Sparkles } from 'lucide-react';
 
-import { useRouter } from '@/core/i18n/navigation';
 import { cn } from '@/lib/utils';
+import { useTransferImageDraft } from '@/hooks/use-image-generation';
 import type { SeoTool } from '@/content/seo-pages';
 
-// /generate accepts prompts up to 4,000 characters; leave room for the preset
-// framing and layout instructions.
+// Keep the study summary compact enough to review in the workspace.
 const INPUT_MAX_LENGTH = 2_400;
 
 const optionClass =
@@ -27,7 +26,7 @@ export function buildToolPrompt(
 }
 
 export function SeoPresetTool({ tool }: { tool: SeoTool }) {
-  const router = useRouter();
+  const transfer = useTransferImageDraft();
   const inputId = useId();
   const errorId = useId();
   const [input, setInput] = useState('');
@@ -42,13 +41,19 @@ export function SeoPresetTool({ tool }: { tool: SeoTool }) {
       return;
     }
     const prompt = buildToolPrompt(tool, layoutId, input);
-    router.push(
-      `/generate?prompt=${encodeURIComponent(prompt)}&aspect=${encodeURIComponent(aspect)}`
-    );
+    transfer({
+      prompt,
+      aspect,
+      resolution: '1K',
+      quality: 'medium',
+      references: [],
+      autoGenerate: false,
+    });
   };
 
   return (
     <form
+      data-clarity-mask="true"
       onSubmit={submit}
       className="bg-card text-card-foreground relative flex h-full flex-col gap-5 rounded-2xl border border-white/80 p-5 shadow-[0_28px_54px_oklch(0.19_0.06_165_/_0.22)] sm:p-6 dark:border-white/10"
     >

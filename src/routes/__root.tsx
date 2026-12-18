@@ -11,7 +11,7 @@ import {
 import { createServerFn } from '@tanstack/react-start';
 import { ThemeProvider } from 'next-themes';
 
-import { envConfigs } from '@/config';
+import { envConfigs, getSiteUrl } from '@/config';
 import { getQueryClient } from '@/lib/query-client';
 import { getLocale } from '@/paraglide/runtime.js';
 import { Ads } from '@/components/analytics/ads';
@@ -58,6 +58,9 @@ export const Route = createRootRoute({
         { name: 'msvalidate.01', content: 'B0CDD13837D509DA74D7BD8E5CD0629C' },
         { title: envConfigs.app_name },
         { name: 'description', content: envConfigs.app_description },
+        // Routes with a more specific social preview override these defaults.
+        { property: 'og:image', content: `${getSiteUrl()}/imgs/og.png` },
+        { name: 'twitter:card', content: 'summary_large_image' },
       ],
       links: [
         {

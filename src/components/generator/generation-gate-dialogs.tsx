@@ -48,6 +48,7 @@ export function GenerationGateDialogs({
   authReturnPath,
   checkoutRedirect,
   onBeforeAuth,
+  onCheckoutStarted,
 }: {
   signInOpen: boolean;
   onSignInOpenChange: (open: boolean) => void;
@@ -60,7 +61,8 @@ export function GenerationGateDialogs({
   /** Locale-free path the hosted checkout returns to. */
   checkoutRedirect: string;
   /** Runs right before leaving for sign-in or sign-up (save extra draft state). */
-  onBeforeAuth?: () => void;
+  onBeforeAuth?: () => boolean | void;
+  onCheckoutStarted?: () => void;
 }) {
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -88,9 +90,9 @@ export function GenerationGateDialogs({
     'stripe';
 
   const keepDraftForAutoGeneration = () => {
+    if (onBeforeAuth?.() === false) throw new Error(m['fig.blocked']());
     persistGuestPrompt(prompt);
     persistGuestAutoGeneration();
-    onBeforeAuth?.();
   };
 
   const handleEmailSignIn = async (event: FormEvent<HTMLFormElement>) => {
@@ -130,10 +132,10 @@ export function GenerationGateDialogs({
   };
 
   const handleGoogleSignIn = async () => {
-    keepDraftForAutoGeneration();
     setLoginError('');
     setIsSigningIn(true);
     try {
+      keepDraftForAutoGeneration();
       const result: any = await signIn.social({
         provider: 'google',
         callbackURL: localizeHref(authReturnPath),
@@ -178,6 +180,7 @@ export function GenerationGateDialogs({
         }
       );
       if (!checkout.checkout_url) throw new Error('Checkout failed');
+      onCheckoutStarted?.();
       window.location.assign(checkout.checkout_url);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Checkout failed');
@@ -304,7 +307,14 @@ export function GenerationGateDialogs({
               <Link
                 className="font-medium text-slate-900 underline underline-offset-4"
                 href={`/sign-up?callbackUrl=${encodeURIComponent(authReturnPath)}`}
-                onClick={keepDraftForAutoGeneration}
+                onClick={(event) => {
+                  try {
+                    keepDraftForAutoGeneration();
+                  } catch {
+                    event.preventDefault();
+                    setLoginError(m['fig.blocked']());
+                  }
+                }}
               >
                 {m['common.sign.sign_up_title']()}
               </Link>

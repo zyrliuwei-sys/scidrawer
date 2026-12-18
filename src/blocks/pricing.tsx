@@ -42,7 +42,10 @@ const ALL_PROVIDERS: PaymentProvider[] = [
   'wechat',
 ];
 
-export function Pricing({ title }: { title?: string } = {}) {
+export function Pricing({
+  title,
+  heading: Heading = 'h2',
+}: { title?: string; heading?: 'h1' | 'h2' } = {}) {
   const router = useRouter();
   const { data: session } = useSession();
 
@@ -377,9 +380,9 @@ export function Pricing({ title }: { title?: string } = {}) {
         <PricingCornerIcon className="absolute -right-4 -bottom-4" />
 
         <div className="relative w-full px-4 md:px-8">
-          <h2 className="text-center font-serif text-3xl font-normal tracking-tight md:text-5xl">
+          <Heading className="text-center font-serif text-3xl font-normal tracking-tight md:text-5xl">
             {title ?? m['landing.pricing.title']()}
-          </h2>
+          </Heading>
           <p className="text-muted-foreground mx-auto mt-4 max-w-2xl text-center text-sm md:text-base">
             {m['landing.pricing.description']()}
           </p>

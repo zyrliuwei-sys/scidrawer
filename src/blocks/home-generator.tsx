@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type Ref } from 'react';
 import {
   Check,
   ChevronDown,
@@ -9,13 +9,21 @@ import {
 } from 'lucide-react';
 
 import { useSession } from '@/core/auth/client';
-import { useRouter } from '@/core/i18n/navigation';
+import { Link } from '@/core/i18n/navigation';
+import type { FigureOrigin } from '@/lib/figure-events';
+import {
+  calculateImageCreditCost,
+  resolveImageBillingResolution,
+} from '@/lib/image-credit-cost';
+import { STANDARD_IMAGE_WAIT_MS } from '@/lib/image-generation-queue';
 import { m } from '@/paraglide/messages.js';
 import {
   IMAGE_SIZES,
   persistGenerationDraft,
   QUALITIES,
   RESOLUTIONS,
+  useImageAccess,
+  useTransferImageDraft,
   type ImageQuality,
   type ImageResolution,
   type ImageSize,
@@ -43,11 +51,25 @@ const QUALITY_LABEL: Record<ImageQuality, () => string> = {
  * hands them to /generate, where the image is generated and shown. Guests
  * sign in first and land on /generate with generation already starting.
  */
-export function HomeGenerator() {
-  const router = useRouter();
+export function HomeGenerator({
+  tool,
+}: {
+  tool?: {
+    value: string;
+    onChange: (value: string) => void;
+    inputRef: Ref<HTMLTextAreaElement>;
+    placeholder: string;
+    action: string;
+    origin: FigureOrigin;
+  };
+} = {}) {
+  const transfer = useTransferImageDraft();
   const { data: session } = useSession();
-  const [prompt, setPrompt] = useState('');
-  const [aspect, setAspect] = useState<ImageSize>('1:1');
+  const { data: access } = useImageAccess(tool ? session?.user.id : undefined);
+  const [homePrompt, setHomePrompt] = useState('');
+  const prompt = tool?.value ?? homePrompt;
+  const setPrompt = tool?.onChange ?? setHomePrompt;
+  const [aspect, setAspect] = useState<ImageSize>(tool ? '16:9' : '1:1');
   const [resolution, setResolution] = useState<ImageResolution>('1K');
   const [quality, setQuality] = useState<ImageQuality>('medium');
   const [signInOpen, setSignInOpen] = useState(false);
@@ -59,17 +81,24 @@ export function HomeGenerator() {
     removeReferenceImage,
   } = useReferenceImages();
 
-  const canSubmit = prompt.trim().length >= 3 && !isUploadingReferences;
+  const tooLong = [...prompt.trim()].length > 32000;
+  const canSubmit =
+    prompt.trim().length >= 3 && !tooLong && !isUploadingReferences;
+  const credits = calculateImageCreditCost({
+    resolution: resolveImageBillingResolution({ size: aspect, resolution }),
+    quality,
+    referenceCount: referenceImages.length,
+  });
 
-  const saveDraft = () =>
-    persistGenerationDraft({
-      prompt: prompt.trim(),
-      aspect,
-      resolution,
-      quality,
-      references: referenceImages,
-      autoGenerate: true,
-    });
+  const draft = {
+    prompt: prompt.trim(),
+    aspect,
+    resolution,
+    quality,
+    references: referenceImages,
+    origin: tool?.origin,
+    autoGenerate: true,
+  };
 
   const submit = (event?: FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
@@ -78,13 +107,13 @@ export function HomeGenerator() {
       setSignInOpen(true);
       return;
     }
-    saveDraft();
-    router.push('/generate');
+    transfer(draft);
   };
 
   return (
     <div id="generator" className="w-full scroll-mt-24">
       <form
+        data-clarity-mask="true"
         onSubmit={submit}
         className="border-border bg-card overflow-hidden rounded-[20px] border shadow-[0_12px_32px_rgba(15,23,42,0.08)] transition-shadow focus-within:shadow-[0_0_0_4px_rgba(15,23,42,0.06),0_18px_42px_rgba(15,23,42,0.14)] dark:shadow-black/25"
       >
@@ -122,6 +151,7 @@ export function HomeGenerator() {
           {m['landing.hero.prompt_label']()}
         </label>
         <Textarea
+          ref={tool?.inputRef}
           id="home-generator-prompt"
           rows={3}
           value={prompt}
@@ -136,9 +166,16 @@ export function HomeGenerator() {
               submit();
             }
           }}
-          placeholder={m['landing.hero.prompt_placeholder']()}
-          className="min-h-[96px] resize-none rounded-none border-0 bg-transparent px-5 pt-4 pb-2 text-base shadow-none focus-visible:ring-0 dark:bg-transparent"
+          placeholder={
+            tool?.placeholder ?? m['landing.hero.prompt_placeholder']()
+          }
+          className={`rounded-none border-0 bg-transparent px-5 pt-4 pb-2 text-base shadow-none focus-visible:ring-0 dark:bg-transparent ${tool ? 'max-h-80 min-h-36 resize-y leading-6 md:text-base' : 'min-h-[96px] resize-none'}`}
         />
+        {tooLong && (
+          <p className="text-destructive px-5 text-sm" role="alert">
+            {m['fig.length']()}
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-1 pb-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -188,13 +225,40 @@ export function HomeGenerator() {
           <Button
             type="submit"
             disabled={!canSubmit}
-            className="h-10 rounded-[12px] px-5 font-semibold"
+            className="h-10 max-w-full rounded-[12px] px-5 font-semibold max-sm:px-3"
           >
             <Send className="size-4" />
-            {m['landing.hero.prompt_submit']()}
+            {tool?.action ?? m['landing.hero.prompt_submit']()}
           </Button>
         </div>
       </form>
+      {tool && (
+        <div className="text-muted-foreground mt-4 space-y-1 text-xs leading-5">
+          {(!access ||
+            (access.welcomeAvailable && access.balance < credits)) && (
+            <p className="text-foreground font-medium">
+              {m['fig.cost']({ minutes: STANDARD_IMAGE_WAIT_MS / 60000 })}
+            </p>
+          )}
+          <p aria-live="polite">{m['fig.paid']({ credits })}</p>
+          {access ? (
+            <p>
+              {m['fig.balance']({ credits: access.balance })}
+              {!access.welcomeAvailable && access.balance < credits && (
+                <>
+                  {' '}
+                  · {m['fig.topUp']()}{' '}
+                  <Link href="/pricing" className="text-primary underline">
+                    {m['fig.add']()}
+                  </Link>
+                </>
+              )}
+            </p>
+          ) : (
+            <p>{m['fig.terms']()}</p>
+          )}
+        </div>
+      )}
 
       <GenerationGateDialogs
         signInOpen={signInOpen}
@@ -204,7 +268,7 @@ export function HomeGenerator() {
         prompt={prompt}
         authReturnPath="/generate"
         checkoutRedirect="/generate"
-        onBeforeAuth={saveDraft}
+        onBeforeAuth={() => persistGenerationDraft(draft)}
       />
     </div>
   );

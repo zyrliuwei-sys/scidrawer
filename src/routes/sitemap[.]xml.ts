@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router';
 
 import { getSiteUrl } from '@/config';
 import { baseLocale, locales, localizeUrl } from '@/paraglide/runtime.js';
+import { catalogPaths, catalogUpdated } from '@/content/figure-catalog';
 import {
   getLocalPosts,
   localPostLocales,
@@ -15,6 +16,7 @@ const STATIC_PATHS = [
   '',
   '/pricing',
   '/blog',
+  ...catalogPaths,
   '/templates',
   '/generate',
   '/graphical-abstract-maker',
@@ -32,6 +34,13 @@ const STATIC_PATHS = [
 // the sitemap signal the content deployment date instead of changing on every
 // request.
 const SEO_LAST_MODIFIED = '2026-10-02';
+const updatedPages = new Set([
+  ...catalogPaths,
+  '',
+  '/templates',
+  '/graphical-abstract-maker',
+  '/pricing',
+]);
 
 type Entry = {
   path: string;
@@ -81,7 +90,11 @@ function postEntry(post: BlogPost, origin: string): Entry {
   );
   return {
     path: `/blog/${post.slug}`,
-    lastModified: post.createdAt,
+    lastModified:
+      post.source === 'local' &&
+      post.slug === 'ai-mechanism-diagram-generator-guide'
+        ? catalogUpdated
+        : post.createdAt,
     changeFrequency: 'monthly',
     priority: 0.7,
     urls: { loc: canonical, alternates },
@@ -95,7 +108,9 @@ export const Route = createFileRoute('/sitemap.xml')({
         const origin = getSiteUrl();
         const entries: Entry[] = STATIC_PATHS.map((path) => ({
           path,
-          lastModified: SEO_LAST_MODIFIED,
+          lastModified: updatedPages.has(path)
+            ? catalogUpdated
+            : SEO_LAST_MODIFIED,
           changeFrequency: path === '/blog' ? 'daily' : 'weekly',
           priority: path === '' ? 1 : 0.8,
         }));

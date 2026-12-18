@@ -37,9 +37,7 @@ export function PopularDiagramsSection() {
       title: m['landing.popular_diagrams.items.pathway.title'](),
       description: m['landing.popular_diagrams.items.pathway.description'](),
       linkLabel: m['landing.popular_diagrams.items.pathway.link'](),
-      // This card lives on the same page as the example library. A native
-      // hash link makes the scroll immediate and avoids a router transition.
-      href: '#examples',
+      href: '/mechanism-diagram-generator',
     },
     {
       id: 'lab-equipment-icons',
@@ -50,7 +48,7 @@ export function PopularDiagramsSection() {
       title: m['landing.popular_diagrams.items.lab.title'](),
       description: m['landing.popular_diagrams.items.lab.description'](),
       linkLabel: m['landing.popular_diagrams.items.lab.link'](),
-      href: '/generate',
+      href: '/experimental-workflow-generator',
     },
   ];
 

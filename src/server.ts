@@ -27,6 +27,8 @@ function ensureCloudflareEnv(): Promise<void> {
 // The site briefly ran as a games directory. Those URLs are permanently
 // retired: answer 410 so search engines drop them instead of retrying a 404.
 const GONE_PATH = /^(?:\/zh)?\/(?:browse|games|category)(?:\/.*)?$/;
+const PRIVATE_PATH =
+  /^(?:\/zh)?\/(?:admin|settings|sign-in|sign-up|auth-callback|forgot-password|reset-password|verify-email|redeem-invite)(?:\/|$)/;
 
 // Custom server entry — wraps every request in Paraglide's middleware so
 // getLocale() resolves per-request (AsyncLocalStorage) during SSR.
@@ -62,6 +64,9 @@ export default {
       await ensureDevelopmentBindings();
     }
     const response = await paraglideMiddleware(req, () => handler.fetch(req));
+    if (response.status === 200 && PRIVATE_PATH.test(requestUrl.pathname)) {
+      response.headers.set('X-Robots-Tag', 'noindex');
+    }
     const utmSource = new URL(req.url).searchParams.get('utm_source');
     const existing = getCookieFromHeader(
       req.headers.get('cookie'),

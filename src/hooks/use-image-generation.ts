@@ -8,7 +8,13 @@ import {
 import { toast } from 'sonner';
 
 import { useSession } from '@/core/auth/client';
+import { useRouter } from '@/core/i18n/navigation';
 import { apiGet, apiPost } from '@/lib/api-client';
+import {
+  figureEvent,
+  readOrigin,
+  type FigureOrigin,
+} from '@/lib/figure-events';
 import { getUuid } from '@/lib/hash';
 import {
   calculateImageCreditCost,
@@ -56,6 +62,7 @@ export type GeneratedImage = PreviewImage & {
 };
 
 export type GenerationInput = {
+  origin?: FigureOrigin;
   prompt: string;
   aspect: ImageSize;
   resolution: ImageResolution;
@@ -252,6 +259,7 @@ function readActiveGenerationSession(): ActiveGenerationSession | null {
     }
     return {
       taskId: parsed.taskId,
+      origin: readOrigin(parsed.origin),
       prompt: parsed.prompt,
       aspect: parsed.aspect as ImageSize,
       resolution: parsed.resolution as ImageResolution,
@@ -349,17 +357,30 @@ export function persistGenerationDraft(draft: GenerationDraft) {
       GENERATION_DRAFT_STORAGE_KEY,
       JSON.stringify(draft)
     );
+    return true;
   } catch {
-    // Without storage the user simply lands on /generate with an empty composer.
+    return false;
   }
 }
 
-export function takeGenerationDraft(): GenerationDraft | null {
+export function useTransferImageDraft() {
+  const router = useRouter();
+  return (draft: GenerationDraft) => {
+    if (!persistGenerationDraft(draft)) {
+      toast.error(m['fig.blocked']());
+      return;
+    }
+    router.push('/generate');
+  };
+}
+
+export function takeGenerationDraft(signedIn: boolean): GenerationDraft | null {
   try {
     const raw = window.sessionStorage.getItem(GENERATION_DRAFT_STORAGE_KEY);
-    window.sessionStorage.removeItem(GENERATION_DRAFT_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<GenerationDraft>;
+    if (!signedIn && parsed.autoGenerate) return null;
+    window.sessionStorage.removeItem(GENERATION_DRAFT_STORAGE_KEY);
     if (
       typeof parsed.prompt !== 'string' ||
       !parsed.prompt.trim() ||
@@ -370,6 +391,7 @@ export function takeGenerationDraft(): GenerationDraft | null {
       return null;
     }
     return {
+      origin: readOrigin(parsed.origin),
       prompt: parsed.prompt,
       aspect: parsed.aspect as ImageSize,
       resolution: parsed.resolution as ImageResolution,
@@ -432,6 +454,20 @@ export type UseImageGenerationOptions = {
   onNeedPayment: () => void;
 };
 
+export function useImageAccess(userId?: string) {
+  return useQuery({
+    queryKey: ['ai-image-paywall-status', userId],
+    queryFn: () =>
+      apiGet<{
+        balance: number;
+        welcomeAvailable: boolean;
+        paywallDue: boolean;
+      }>('/api/ai/images/welcome-status'),
+    enabled: Boolean(userId),
+    staleTime: 30_000,
+  });
+}
+
 export function useImageGeneration(options: UseImageGenerationOptions) {
   const { data: session } = useSession();
   const queryClient = useQueryClient();
@@ -453,17 +489,7 @@ export function useImageGeneration(options: UseImageGenerationOptions) {
 
   // Recheck paid credits before each submission so purchases take effect
   // without reloading and the selected render's full cost is covered.
-  const paywallStatusQuery = useQuery({
-    queryKey: ['ai-image-paywall-status', session?.user.id],
-    queryFn: () =>
-      apiGet<{
-        balance: number;
-        welcomeAvailable: boolean;
-        paywallDue: boolean;
-      }>('/api/ai/images/welcome-status'),
-    enabled: Boolean(session?.user),
-    staleTime: 30_000,
-  });
+  const paywallStatusQuery = useImageAccess(session?.user.id);
 
   const priorityMutation = useMutation({
     mutationFn: (id: string) =>
@@ -531,11 +557,14 @@ export function useImageGeneration(options: UseImageGenerationOptions) {
           progress: currentTask.progress,
           estimatedTime: currentTask.estimatedTime,
         });
+        if (isFailedTask(currentTask))
+          figureEvent('generation_fail', activeSession.origin);
         if (
           isSuccessfulTask(currentTask) &&
           extractEvolinkImageUrls(currentTask.results).length > 0
         ) {
           completeTask(activeSession.taskId, currentTask, nextSession);
+          figureEvent('generation_success', activeSession.origin);
         }
       },
       activeSession.startedAt
@@ -669,17 +698,18 @@ export function useImageGeneration(options: UseImageGenerationOptions) {
     dispatchGen({ type: 'submit' });
 
     try {
-      const task = await retryRequest(() =>
-        apiPost<GenerationTaskResponse>('/api/ai/images', {
-          model: 'gpt-image-2',
-          prompt: submittedPrompt,
-          size: submitted.aspect,
-          resolution: submitted.resolution,
-          quality: submitted.quality,
-          n: 1,
-          image_urls: submitted.references.map((image) => image.url),
-        })
-      );
+      // A lost response does not mean the paid job was never created.
+      // Retry polling only, never replay a billable POST.
+      const task = await apiPost<GenerationTaskResponse>('/api/ai/images', {
+        model: 'gpt-image-2',
+        prompt: submittedPrompt,
+        size: submitted.aspect,
+        resolution: submitted.resolution,
+        quality: submitted.quality,
+        n: 1,
+        image_urls: submitted.references.map((image) => image.url),
+      });
+      figureEvent('generation_start', submitted.origin);
       const activeSession: ActiveGenerationSession = {
         ...submitted,
         taskId: task.id,

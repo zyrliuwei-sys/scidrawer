@@ -2,10 +2,17 @@ import { createFileRoute } from '@tanstack/react-router';
 
 import { envConfigs, getSiteUrl } from '@/config';
 import { baseLocale } from '@/paraglide/runtime.js';
+import { catalogListing } from '@/content/figure-seo';
 import { getLocalPosts, mergePosts } from '@/content/posts';
 
 const STATIC_PAGES: { path: string; title: string; description: string }[] = [
   { path: '', title: 'Home', description: 'Landing page' },
+  {
+    path: '/generate',
+    title: 'Scientific Figure Generator',
+    description: 'Create a scientific image from text or a sketch',
+  },
+  ...catalogListing(),
   { path: '/pricing', title: 'Pricing', description: 'Pricing plans' },
   { path: '/blog', title: 'Blog', description: 'Blog posts and articles' },
 ];

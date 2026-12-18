@@ -308,6 +308,14 @@ const graphicalAbstractEn: SeoPageContent = {
   relatedHeading: commonEn.relatedHeading,
   relatedDescription: commonEn.relatedDescription,
   relatedLinks: [
+    {
+      label: 'Drug Delivery Graphical Abstract',
+      href: '/templates/drug-delivery-mechanism-diagram',
+    },
+    {
+      label: 'Single-Cell Analysis Workflow',
+      href: '/templates/single-cell-analysis-workflow',
+    },
     { label: 'Scientific Poster Maker', href: '/scientific-poster-maker' },
     { label: 'Scientific Diagram Maker', href: '/scientific-diagram-maker' },
     { label: 'AI Scientific Figure Generator', href: '/generate' },
@@ -504,6 +512,14 @@ const graphicalAbstractZh: SeoPageContent = {
   relatedHeading: commonZh.relatedHeading,
   relatedDescription: commonZh.relatedDescription,
   relatedLinks: [
+    {
+      label: '药物递送图形摘要',
+      href: '/templates/drug-delivery-mechanism-diagram',
+    },
+    {
+      label: '单细胞分析流程图',
+      href: '/templates/single-cell-analysis-workflow',
+    },
     { label: 'Scientific Poster Maker', href: '/scientific-poster-maker' },
     { label: 'Scientific Diagram Maker', href: '/scientific-diagram-maker' },
     { label: 'AI 科研配图生成器', href: '/generate' },

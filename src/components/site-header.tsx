@@ -51,25 +51,25 @@ export function SiteHeader({ navLinks }: { navLinks?: NavLink[] }) {
             if (link.children?.length) {
               return (
                 <div key={link.href} className="group relative">
-                  <a
+                  <Link
                     href={link.href}
                     className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-sm transition-colors"
                     aria-haspopup="true"
                   >
                     {link.label}
                     <ChevronDown className="size-3.5 transition-transform duration-200 group-focus-within:rotate-180 group-hover:rotate-180" />
-                  </a>
-                  <div className="absolute top-full left-1/2 z-50 w-70 -translate-x-1/2 pt-3">
+                  </Link>
+                  <div className="pointer-events-none absolute top-full left-1/2 z-50 w-80 -translate-x-1/2 pt-3 group-focus-within:pointer-events-auto group-hover:pointer-events-auto">
                     <div className="border-border bg-popover invisible rounded-xl border p-2 opacity-0 shadow-[0_18px_40px_oklch(0.22_0.03_240_/_0.16)] transition-[opacity,visibility,transform] duration-200 group-focus-within:visible group-focus-within:translate-y-0 group-focus-within:opacity-100 group-hover:visible group-hover:translate-y-0 group-hover:opacity-100">
                       <ul className="space-y-1">
                         {link.children.map((child) => (
                           <li key={child.href}>
-                            <a
+                            <Link
                               href={child.href}
                               className="text-foreground hover:bg-accent block rounded-lg px-3 py-2.5 text-sm font-medium transition-colors"
                             >
                               {child.label}
-                            </a>
+                            </Link>
                           </li>
                         ))}
                       </ul>
@@ -138,22 +138,24 @@ export function SiteHeader({ navLinks }: { navLinks?: NavLink[] }) {
               if (link.children?.length) {
                 return (
                   <div key={link.href} className="py-1">
-                    <a
+                    <Link
                       href={link.href}
+                      onClick={() => setMobileOpen(false)}
                       className="text-muted-foreground hover:bg-accent hover:text-foreground flex items-center justify-between rounded-md px-3 py-2 text-sm transition-colors"
                     >
                       {link.label}
                       <ChevronDown className="size-4" aria-hidden />
-                    </a>
+                    </Link>
                     <ul className="border-border mt-1 ml-3 space-y-1 border-l pl-2">
                       {link.children.map((child) => (
                         <li key={child.href}>
-                          <a
+                          <Link
                             href={child.href}
+                            onClick={() => setMobileOpen(false)}
                             className="text-muted-foreground hover:bg-accent hover:text-foreground block rounded-md px-3 py-2 text-sm transition-colors"
                           >
                             {child.label}
-                          </a>
+                          </Link>
                         </li>
                       ))}
                     </ul>
