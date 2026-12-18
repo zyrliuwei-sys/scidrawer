@@ -1,10 +1,7 @@
 name: Build and Push Docker Image
 
 on:
-  push:
-    branches: ['main', 'dev']
-  pull_request:
-    branches: ['main', 'dev']
+  # Optional Docker image only. Publish the Worker locally with pnpm cf:deploy.
   workflow_dispatch:
 
 env:

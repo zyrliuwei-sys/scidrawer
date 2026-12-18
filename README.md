@@ -117,6 +117,16 @@ generate and review SQL before applying remote migrations.
 Database services import `@/config/db/schema` so `db:setup` selects the
 correct dialect for authentication, permissions, and business queries.
 
+## 手动发布到 Cloudflare
+
+GitHub Desktop 的提交和推送只同步代码。GitHub Actions 里的 Docker 镜像构建需手动启动，与网站发布独立。
+
+1. 在 GitHub Desktop 点击 **Show in Finder**，确认当前项目和分支。发布使用本地文件，包含尚未提交的代码修改。
+2. 双击项目根目录的 `部署到Cloudflare.command`，或在项目目录执行 `pnpm run cf:deploy`。检查提示中的网址，输入 `y` 后回车开始发布，直接回车可取消。
+3. 看到「发布成功」后，打开 [工具目录](https://www.scidrawer.com/tools) 核对页面。只想验证构建时，运行 `pnpm run cf:deploy --dry-run`，不会更新线上版本。
+
+本机需安装依赖并登录 Wrangler。保留本机的 `.env.production` 和 `wrangler.jsonc`，不要提交这两个文件。若登录过期，先运行 `pnpm exec wrangler login`。发布命令不会执行数据库迁移。
+
 ## Claude Code Skills
 
 | Skill              | What it does                                        |
